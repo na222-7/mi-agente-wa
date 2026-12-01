@@ -7,7 +7,7 @@ const fs = require('fs');
 const app = express();
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MEMORY_FILE = './memoria.json';
-let pairingCode = 'Toca el boton verde de abajo para generar tu codigo';
+let pairingCode = 'Listo. Toca el boton verde para generar tu codigo';
 let sockActual = null;
 
 function cargarMemoria() {
@@ -19,8 +19,13 @@ function guardarMemoria(data) {
   fs.writeFileSync(MEMORY_FILE, JSON.stringify(data, null, 2));
 }
 
-async function iniciarAgente(pedirCodigoAhora = false) {
-  if (pedirCodigoAhora && fs.existsSync('./sesion_wa')) {
+async function iniciarAgente(limpiar = false) {
+  if (sockActual) {
+    try { sockActual.end(undefined); } catch (e) {}
+    sockActual = null;
+  }
+
+  if (limpiar && fs.existsSync('./sesion_wa')) {
     fs.rmSync('./sesion_wa', { recursive: true, force: true });
   }
 
@@ -32,7 +37,7 @@ async function iniciarAgente(pedirCodigoAhora = false) {
     auth: state,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
-    browser: ['Ubuntu', 'Chrome', '20.0.04']
+    browser: ['Mac OS', 'Chrome', '121.0.0.0']
   });
   sockActual = sock;
 
@@ -45,7 +50,7 @@ async function iniciarAgente(pedirCodigoAhora = false) {
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) {
+      if (code !== DisconnectReason.loggedOut && sock.authState.creds.registered) {
         setTimeout(() => iniciarAgente(false), 3000);
       }
     }
@@ -57,9 +62,9 @@ async function iniciarAgente(pedirCodigoAhora = false) {
         const num = process.env.PHONE_NUMBER.replace(/[^0-9]/g, '');
         pairingCode = await sock.requestPairingCode(num);
       } catch (e) {
-        pairingCode = 'Error: ' + e.message;
+        pairingCode = 'Toca el boton verde de nuevo (' + e.message + ')';
       }
-    }, 5000);
+    }, 3000);
   }
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
@@ -92,10 +97,10 @@ async function iniciarAgente(pedirCodigoAhora = false) {
   });
 }
 
-app.get('/nuevo-codigo', async (req, res) => {
-  pairingCode = 'Generando codigo... espera 6 segundos y recarga';
+app.get('/nuevo-codigo', (req, res) => {
+  pairingCode = 'Generando codigo...';
   iniciarAgente(true);
-  setTimeout(() => res.redirect('/'), 6000);
+  setTimeout(() => res.redirect('/'), 4500);
 });
 
 app.get('/', (req, res) => {
@@ -111,5 +116,5 @@ app.get('/', (req, res) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log('Servidor web listo en puerto', PORT);
-  iniciarAgente(false);
+  if (fs.existsSync('./sesion_wa')) iniciarAgente(false);
 });
