@@ -9,6 +9,7 @@ const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || 'mi_agente_secreto_123';
+const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const ARCHIVO_DE_MEMORIA = './memoria.json';
 
 function cargarMemoria() {
@@ -24,10 +25,57 @@ function guardarMemoria(datos) {
   fs.writeFileSync(ARCHIVO_DE_MEMORIA, JSON.stringify(datos, null, 2));
 }
 
+async function preguntarGemini(usuarioId, texto) {
+  const memoria = cargarMemoria();
+  const historial = memoria[usuarioId] || [];
+  historial.push({ role: 'user', parts: [{ text: texto }] });
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-2.5-flash',
+    contents: historial,
+    config: {
+      systemInstruction: 'Eres un asistente virtual útil, amable y conciso.'
+    }
+  });
+
+  const respuestaIA = response.text || 'Lo siento, no pude procesar tu mensaje.';
+  historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
+  memoria[usuarioId] = historial.slice(-20);
+  guardarMemoria(memoria);
+  return respuestaIA;
+}
+
 app.get('/', (req, res) => {
-  res.send('Agente WhatsApp con Meta Cloud API Activo');
+  res.send('Agente IA Activo (Telegram y WhatsApp)');
 });
 
+// --- WEBHOOK DE TELEGRAM ---
+app.post('/telegram', async (req, res) => {
+  res.sendStatus(200);
+  try {
+    const message = req.body.message;
+    if (!message || !message.text) return;
+
+    const chatId = message.chat.id;
+    const texto = message.text;
+    console.log(`[Telegram] ${chatId}: ${texto}`);
+
+    const respuestaIA = await preguntarGemini(`tg_${chatId}`, texto);
+
+    await fetch(`https://telegram.org{TELEGRAM_TOKEN}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: respuestaIA
+      })
+    });
+  } catch (error) {
+    console.error('Error en Telegram:', error);
+  }
+});
+
+// --- WEBHOOK DE WHATSAPP (META) ---
 app.get('/webhook', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
@@ -42,7 +90,6 @@ app.get('/webhook', (req, res) => {
 
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
-
   try {
     const entry = req.body.entry?.at(0);
     const changes = entry?.changes?.at(0);
@@ -53,26 +100,9 @@ app.post('/webhook', async (req, res) => {
 
     const from = message.from;
     const texto = message.text.body;
-    console.log(`Mensaje recibido de ${from}: ${texto}`);
+    const respuestaIA = await preguntarGemini(`wa_${from}`, texto);
 
-    const memoria = cargarMemoria();
-    const historial = memoria[from] || [];
-    historial.push({ role: 'user', parts: [{ text: texto }] });
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: historial,
-      config: {
-        systemInstruction: 'Eres un asistente virtual útil, amable y conciso en WhatsApp.'
-      }
-    });
-
-    const respuestaIA = response.text || 'Lo siento, no pude procesar tu mensaje.';
-    historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
-    memoria[from] = historial.slice(-20);
-    guardarMemoria(memoria);
-
-    const metaRes = await fetch(`https://facebook.com{PHONE_NUMBER_ID}/messages`, {
+    await fetch(`https://facebook.com{PHONE_NUMBER_ID}/messages`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${WHATSAPP_TOKEN}`,
@@ -84,11 +114,8 @@ app.post('/webhook', async (req, res) => {
         text: { body: respuestaIA }
       })
     });
-
-    const metaData = await metaRes.json();
-    console.log('Respuesta de Meta:', JSON.stringify(metaData));
   } catch (error) {
-    console.error('Error procesando mensaje:', error);
+    console.error('Error en WhatsApp:', error);
   }
 });
 
