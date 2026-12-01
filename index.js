@@ -101,25 +101,25 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, cha
   let respuestaIA = response?.text || 'Uy, hasta con estas orejotas me quedé sin señal un segundo. Intenta de nuevo.';
 
   const matchGuardar = respuestaIA.match(/\[GUARDAR:\s*(.*?)\]/i);
-  if (matchGuardar) {
-    const nuevoRecuerdo = matchGuardar.trim();
+  if (matchGuardar && matchGuardar.at(1)) {
+    const nuevoRecuerdo = matchGuardar.at(1).trim();
     if (!listaRecuerdos.includes(nuevoRecuerdo)) {
       listaRecuerdos.push(nuevoRecuerdo);
       datos.recuerdos[usuarioId] = listaRecuerdos.slice(-30);
     }
-    respuestaIA = respuestaIA.replace(matchGuardar, '').trim();
+    respuestaIA = respuestaIA.replace(matchGuardar.at(0), '').trim();
   }
 
   const matchRecordar = respuestaIA.match(/\[RECORDAR:\s*(\d+)\s*\|\s*(.*?)\]/i);
-  if (matchRecordar && chatIdTelegram) {
-    const minutos = parseInt(matchRecordar, 10);
-    const mensajeAviso = matchRecordar.trim();
+  if (matchRecordar && matchRecordar.at(1) && matchRecordar.at(2) && chatIdTelegram) {
+    const minutos = parseInt(matchRecordar.at(1), 10);
+    const mensajeAviso = matchRecordar.at(2).trim();
     if (minutos > 0 && minutos <= 1440) {
       setTimeout(() => {
         enviarMensajeTelegram(chatIdTelegram, `⏰ *Recordatorio de Orejas:*\n${mensajeAviso}`).catch(console.error);
       }, minutos * 60 * 1000);
     }
-    respuestaIA = respuestaIA.replace(matchRecordar, '').trim();
+    respuestaIA = respuestaIA.replace(matchRecordar.at(0), '').trim();
   }
 
   historial.push({ role: 'user', parts: [{ text: resumenParaMemoria }] });
