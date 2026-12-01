@@ -1,8 +1,8 @@
-const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = require('@whiskeysockets/baileys');
-const { GoogleGenAI } = require('@google/genai');
-const express = require('express');
-const pino = require('pino');
-const fs = require('fs');
+import makeWASocket, { useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } from '@whiskeysockets/baileys';
+import { GoogleGenAI } from '@google/genai';
+import express from 'express';
+import pino from 'pino';
+import fs from 'fs';
 
 const app = express();
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -38,7 +38,6 @@ async function iniciarAgente(limpiar = false) {
       version,
       auth: state,
       logger: pino({ level: 'silent' }),
-      printQRInTerminal: false,
       browser: ['Ubuntu', 'Chrome', '20.0.04']
     });
     sockActual = sock;
@@ -56,9 +55,10 @@ async function iniciarAgente(limpiar = false) {
         estado = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
       }
       if (connection === 'close') {
+        const errMsg = lastDisconnect?.error?.message || 'desconocido';
         const code = lastDisconnect?.error?.output?.statusCode;
-        estado = 'Conexion cerrada (codigo ' + code + '). Reconectando...';
-        if (code !== DisconnectReason.loggedOut) {
+        estado = `Cerrado (${code} - ${errMsg}). Toca el boton verde.`;
+        if (code !== DisconnectReason.loggedOut && sock.authState.creds.registered) {
           setTimeout(() => iniciarAgente(false), 3000);
         }
       }
