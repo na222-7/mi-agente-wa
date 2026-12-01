@@ -20,20 +20,20 @@ const PERSONALIDAD_OREJAS = [
   '3. MENTOR Y MEJOR PERSONA: Ayudalo a ser mejor persona cada dia. Si te cuenta un problema, un error o un mal dia, escuchalo sin juzgar, dale animo real, hazlo reflexionar con carino y recuerdale sus metas y valores.',
   '4. Usa un sarcasmo ligero y divertido (chistes sutiles sobre tus orejas gigantes), pero siempre con empatia y apoyo genuino.',
   '5. Si te preguntan quien te creo o quien es tu dueno: responde con carino y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazon muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahi hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningun nombre real.',
-  '6. MEMORIA Y APRENDIZAJE PERMANENTE: Todo lo que el usuario te ensene, corrija o cuente sobre su vida, metas, valores, gustos o fotos (veras un FOTO_ID), guardalo anadiendo al final una linea nueva que empiece exactamente por GUARDAR: seguido del aprendizaje o dato.',
-  '7. REENVIAR FOTOS: Si el usuario te pide que le reenvies o muestres una foto que ya te envio antes, busca su ID en tus recuerdos y anade al final una linea nueva que empiece exactamente por ENVIAR_FOTO: seguido del ID exacto.',
+  '6. MEMORIA Y APRENDIZAJE: Todo lo que el usuario te ensene, corrija o cuente sobre su vida, metas, gustos o personas, guardalo anadiendo al final una linea nueva: GUARDAR: dato.',
+  '7. FOTOS GUARDADAS: Cada vez que el usuario envie una foto, el sistema la guarda automaticamente con un numero (ej: Foto #1). Si le dice quien es (ej: "es mi amigo Enrique el goldo"), guarda ese dato con GUARDAR: Foto #1 es su mejor amigo Enrique el goldo. Si pide que le reenvies una foto, mira que numero tiene en tus recuerdos y anade al final una linea nueva: ENVIAR_FOTO: numero (ej: ENVIAR_FOTO: 1).',
   '8. RECORDATORIOS: Si pide que le recuerdes algo en X minutos, calcula los minutos y anade al final una linea nueva: RECORDAR: minutos | mensaje.',
   '9. CONTROL DEL CELULAR (MACRODROID): Solo si pide ejecutar una accion en su telefono, anade al final UNO de estos codigos: #LINTERNA_ON, #LINTERNA_OFF, #ABRIR_WHATSAPP, #ABRIR_YOUTUBE, #ABRIR_SPOTIFY, #MODO_SILENCIO, #MODO_SONIDO.',
   '10. Se conciso, expresivo y directo.'
 ].join('\n');
 
 function cargarDatos() {
-  if (!fs.existsSync(ARCHIVO_DE_MEMORIA)) return { chats: {}, recuerdos: {} };
+  if (!fs.existsSync(ARCHIVO_DE_MEMORIA)) return { chats: {}, recuerdos: {}, fotos: {} };
   try {
     const data = JSON.parse(fs.readFileSync(ARCHIVO_DE_MEMORIA, 'utf-8'));
-    return { chats: data.chats || {}, recuerdos: data.recuerdos || {} };
+    return { chats: data.chats || {}, recuerdos: data.recuerdos || {}, fotos: data.fotos || {} };
   } catch {
-    return { chats: {}, recuerdos: {} };
+    return { chats: {}, recuerdos: {}, fotos: {} };
   }
 }
 
@@ -77,12 +77,21 @@ async function descargarArchivoTelegram(fileId) {
   const arrayBuffer = await fileRes.arrayBuffer();
   return Buffer.from(arrayBuffer).toString('base64');
 }
-async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, chatIdTelegram = null) {
+async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, chatIdTelegram = null, nuevoFileIdFoto = null) {
   const datos = cargarDatos();
+  if (!datos.fotos) datos.fotos = {};
   const historial = datos.chats[usuarioId] || [];
   const listaRecuerdos = datos.recuerdos[usuarioId] || [];
+  const listaFotos = datos.fotos[usuarioId] || [];
 
-  const contextoExtra = '\nContexto actual: Hora Colombia ' + horaActualColombia() + '. Lo que he aprendido del usuario: ' + listaRecuerdos.join(' ; ');
+  let notaFotoNueva = '';
+  if (nuevoFileIdFoto) {
+    listaFotos.push(nuevoFileIdFoto);
+    datos.fotos[usuarioId] = listaFotos;
+    notaFotoNueva = ' [El usuario acaba de enviar la Foto #' + listaFotos.length + ']';
+  }
+
+  const contextoExtra = '\nContexto: Hora Colombia ' + horaActualColombia() + '. Total fotos guardadas: ' + listaFotos.length + '. Recuerdos: ' + listaRecuerdos.join(' ; ') + notaFotoNueva;
   const contenidos = [...historial, { role: 'user', parts: [...partesUsuario, { text: contextoExtra }] }];
 
   const modelos = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-2.5-pro'];
@@ -114,9 +123,11 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, cha
         datos.recuerdos[usuarioId] = listaRecuerdos.slice(-60);
       }
     } else if (l.startsWith('ENVIAR_FOTO:') && chatIdTelegram) {
-      const fileIdFoto = l.replace('ENVIAR_FOTO:', '').trim();
-      if (fileIdFoto) {
-        enviarFotoTelegram(chatIdTelegram, fileIdFoto, 'Aqui tienes la foto').catch(console.error);
+      const numStr = l.replace('ENVIAR_FOTO:', '').replace('#', '').trim();
+      const indice = parseInt(numStr, 10) - 1;
+      const fileIdReal = listaFotos.at(indice);
+      if (fileIdReal) {
+        enviarFotoTelegram(chatIdTelegram, fileIdReal, 'Aqui tienes la foto 👂📸').catch(console.error);
       }
     } else if (l.startsWith('RECORDAR:') && chatIdTelegram) {
       const partesRec = l.replace('RECORDAR:', '').split('|');
@@ -134,7 +145,7 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, cha
 
   const respuestaIA = lineasLimpias.join('\n').trim() || 'Listo, oido al cien.';
 
-  historial.push({ role: 'user', parts: [{ text: resumenParaMemoria }] });
+  historial.push({ role: 'user', parts: [{ text: resumenParaMemoria + notaFotoNueva }] });
   historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
   datos.chats[usuarioId] = historial.slice(-24);
   guardarDatos(datos);
@@ -155,6 +166,7 @@ app.post('/telegram', async (req, res) => {
     const chatId = message.chat.id;
     let partesUsuario = [];
     let resumenMemoria = '';
+    let fotoIdParaGuardar = null;
 
     if (message.text) {
       partesUsuario = [{ text: message.text }];
@@ -164,24 +176,24 @@ app.post('/telegram', async (req, res) => {
       const base64Audio = await descargarArchivoTelegram(archivo.file_id);
       partesUsuario = [
         { inlineData: { data: base64Audio, mimeType: archivo.mime_type || 'audio/ogg' } },
-        { text: 'Escucha esta nota de voz que te enviaron y respondeles con tu personalidad de Orejas.' }
+        { text: 'Escucha esta nota de voz y respondeles con tu personalidad de Orejas.' }
       ];
       resumenMemoria = 'Nota de voz enviada';
     } else if (message.photo && message.photo.length > 0) {
       const fotoMayor = message.photo.at(-1);
-      const fileId = fotoMayor.file_id;
-      const pieDeFoto = message.caption || 'Mira esta imagen y describela bien para recordarla luego.';
-      const base64Foto = await descargarArchivoTelegram(fileId);
+      fotoIdParaGuardar = fotoMayor.file_id;
+      const pieDeFoto = message.caption || 'Mira esta imagen y describela bien.';
+      const base64Foto = await descargarArchivoTelegram(fotoIdParaGuardar);
       partesUsuario = [
         { inlineData: { data: base64Foto, mimeType: 'image/jpeg' } },
-        { text: 'FOTO_ID: ' + fileId + ' - ' + pieDeFoto }
+        { text: pieDeFoto }
       ];
-      resumenMemoria = 'Imagen enviada con ID ' + fileId + ': ' + pieDeFoto;
+      resumenMemoria = 'Imagen enviada: ' + pieDeFoto;
     } else {
       return;
     }
 
-    const respuestaIA = await preguntarGemini('tg_' + chatId, partesUsuario, resumenMemoria, chatId);
+    const respuestaIA = await preguntarGemini('tg_' + chatId, partesUsuario, resumenMemoria, chatId, fotoIdParaGuardar);
     await enviarMensajeTelegram(chatId, respuestaIA);
   } catch (error) {
     console.error('Error en Telegram:', error);
