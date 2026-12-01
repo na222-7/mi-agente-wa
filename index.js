@@ -44,15 +44,16 @@ app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
 
   try {
-    const entry = req.body.entry && req.body.entry[0];
-    const changes = entry && entry.changes && entry.changes[0];
-    const value = changes && changes.value;
-    const message = value && value.messages && value.messages[0];
+    const entry = req.body.entry?.at(0);
+    const changes = entry?.changes?.at(0);
+    const value = changes?.value;
+    const message = value?.messages?.at(0);
 
     if (!message || message.type !== 'text') return;
 
     const from = message.from;
     const texto = message.text.body;
+    console.log(`Mensaje recibido de ${from}: ${texto}`);
 
     const memoria = cargarMemoria();
     const historial = memoria[from] || [];
@@ -71,7 +72,7 @@ app.post('/webhook', async (req, res) => {
     memoria[from] = historial.slice(-20);
     guardarMemoria(memoria);
 
-    await fetch(`https://facebook.com{PHONE_NUMBER_ID}/messages`, {
+    const metaRes = await fetch(`https://facebook.com{PHONE_NUMBER_ID}/messages`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${WHATSAPP_TOKEN}`,
@@ -83,6 +84,9 @@ app.post('/webhook', async (req, res) => {
         text: { body: respuestaIA }
       })
     });
+
+    const metaData = await metaRes.json();
+    console.log('Respuesta de Meta:', JSON.stringify(metaData));
   } catch (error) {
     console.error('Error procesando mensaje:', error);
   }
