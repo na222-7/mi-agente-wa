@@ -6,8 +6,8 @@
     "start": "node index.js"
   },
   "dependencies": {
-    "@google/genai": "*",
-    "@whiskeysockets/baileys": "^6.7.9",
+    "@google/genai": "^0.14.0",
+    "@whiskeysockets/baileys": "^6.7.16",
     "express": "^4.21.1",
     "pino": "^9.5.0"
   }
