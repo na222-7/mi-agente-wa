@@ -7,7 +7,8 @@ const fs = require('fs');
 const app = express();
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MEMORY_FILE = './memoria.json';
-let pairingCode = 'Listo. Toca el boton verde para generar tu codigo';
+let estado = 'Toca el boton verde para generar el codigo QR';
+let qrTexto = '';
 let sockActual = null;
 
 function cargarMemoria() {
@@ -37,16 +38,21 @@ async function iniciarAgente(limpiar = false) {
     auth: state,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
-    browser: ['Mac OS', 'Chrome', '121.0.0.0']
+    browser: ['Ubuntu', 'Chrome', '20.0.04']
   });
   sockActual = sock;
 
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (update) => {
-    const { connection, lastDisconnect } = update;
+    const { connection, lastDisconnect, qr } = update;
+    if (qr) {
+      qrTexto = qr;
+      estado = 'Escanea este codigo QR con tu WhatsApp (Dispositivos vinculados):';
+    }
     if (connection === 'open') {
-      pairingCode = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
+      qrTexto = '';
+      estado = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
     }
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode;
@@ -55,17 +61,6 @@ async function iniciarAgente(limpiar = false) {
       }
     }
   });
-
-  if (!sock.authState.creds.registered && process.env.PHONE_NUMBER) {
-    setTimeout(async () => {
-      try {
-        const num = process.env.PHONE_NUMBER.replace(/[^0-9]/g, '');
-        pairingCode = await sock.requestPairingCode(num);
-      } catch (e) {
-        pairingCode = 'Toca el boton verde de nuevo (' + e.message + ')';
-      }
-    }, 3000);
-  }
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const msg = messages;
@@ -97,18 +92,23 @@ async function iniciarAgente(limpiar = false) {
   });
 }
 
-app.get('/nuevo-codigo', (req, res) => {
-  pairingCode = 'Generando codigo...';
+app.get('/nuevo-qr', (req, res) => {
+  qrTexto = '';
+  estado = 'Generando QR...';
   iniciarAgente(true);
-  setTimeout(() => res.redirect('/'), 4500);
+  setTimeout(() => res.redirect('/'), 4000);
 });
 
 app.get('/', (req, res) => {
+  const imgQR = qrTexto 
+    ? `<br><img src="https://qrserver.com{encodeURIComponent(qrTexto)}" style="margin:20px 0; border:8px solid #25D366; border-radius:12px;"/><br>` 
+    : '';
   res.send(`
-    <div style="font-family:sans-serif; padding:20px;">
+    <div style="font-family:sans-serif; padding:20px; text-align:center;">
       <h1>Agente WhatsApp Activo</h1>
-      <h2>Estado / Codigo: <span style="color:green">${pairingCode}</span></h2>
-      <a href="/nuevo-codigo" style="display:inline-block; padding:12px 20px; background:#25D366; color:white; text-decoration:none; border-radius:8px; font-weight:bold;">Pedir codigo nuevo</a>
+      <h3 style="color:#25D366">${estado}</h3>
+      ${imgQR}
+      <a href="/nuevo-qr" style="display:inline-block; padding:12px 20px; background:#25D366; color:white; text-decoration:none; border-radius:8px; font-weight:bold;">Generar Codigo QR</a>
     </div>
   `);
 });
