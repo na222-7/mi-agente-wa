@@ -1,5 +1,4 @@
-
-const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, useMultiFileAuthState, fetchLatestBaileysVersion, DisconnectReason } = require('@whiskeysockets/baileys');
 const { GoogleGenAI } = require('@google/genai');
 const express = require('express');
 const pino = require('pino');
@@ -8,7 +7,8 @@ const fs = require('fs');
 const app = express();
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MEMORY_FILE = './memoria.json';
-let pairingCode = 'Esperando numero de telefono en variable PHONE_NUMBER...';
+let pairingCode = 'Iniciando conexion con WhatsApp... recarga en 5 segundos.';
+let sockActual = null;
 
 function cargarMemoria() {
   if (!fs.existsSync(MEMORY_FILE)) return {};
@@ -23,31 +23,43 @@ async function iniciarAgente() {
   const { state, saveCreds } = await useMultiFileAuthState('./sesion_wa');
   const { version } = await fetchLatestBaileysVersion();
   
-    const sock = makeWASocket({
+  const sock = makeWASocket({
     version,
     auth: state,
     logger: pino({ level: 'silent' }),
     printQRInTerminal: false,
     browser: ['Ubuntu', 'Chrome', '20.0.04']
   });
-
+  sockActual = sock;
 
   sock.ev.on('creds.update', saveCreds);
+
+  sock.ev.on('connection.update', async (update) => {
+    const { connection, lastDisconnect } = update;
+    if (connection === 'open') {
+      pairingCode = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
+    }
+    if (connection === 'close') {
+      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
+      if (shouldReconnect) {
+        setTimeout(iniciarAgente, 3000);
+      }
+    }
+  });
 
   if (!sock.authState.creds.registered && process.env.PHONE_NUMBER) {
     setTimeout(async () => {
       try {
         const num = process.env.PHONE_NUMBER.replace(/[^0-9]/g, '');
         pairingCode = await sock.requestPairingCode(num);
-        console.log('CODIGO DE VINCULACION:', pairingCode);
       } catch (e) {
-        pairingCode = 'Error generando codigo: ' + e.message;
+        pairingCode = 'Toca el boton de abajo para reintentar';
       }
-    }, 4000);
+    }, 6000);
   }
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
-    const msg = messages[0];
+    const msg = messages;
     if (!msg || !msg.message || msg.key.fromMe) return;
     const chatId = msg.key.remoteJid;
     const texto = msg.message.conversation || msg.message.extendedTextMessage?.text;
@@ -76,8 +88,24 @@ async function iniciarAgente() {
   });
 }
 
+app.get('/nuevo-codigo', async (req, res) => {
+  try {
+    if (sockActual && process.env.PHONE_NUMBER) {
+      const num = process.env.PHONE_NUMBER.replace(/[^0-9]/g, '');
+      pairingCode = await sockActual.requestPairingCode(num);
+    }
+  } catch (e) {}
+  res.redirect('/');
+});
+
 app.get('/', (req, res) => {
-  res.send(`<h1>Agente WhatsApp Activo</h1><h2>Codigo de vinculacion (8 digitos): <span style="color:green">${pairingCode}</span></h2>`);
+  res.send(`
+    <div style="font-family:sans-serif; padding:20px;">
+      <h1>Agente WhatsApp Activo</h1>
+      <h2>Estado / Codigo: <span style="color:green">${pairingCode}</span></h2>
+      <a href="/nuevo-codigo" style="display:inline-block; padding:12px 20px; background:#25D366; color:white; text-decoration:none; border-radius:8px; font-weight:bold;">Pedir codigo nuevo</a>
+    </div>
+  `);
 });
 
 const PORT = process.env.PORT || 3000;
