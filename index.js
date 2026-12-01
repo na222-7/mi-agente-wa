@@ -21,80 +21,85 @@ function guardarMemoria(data) {
 }
 
 async function iniciarAgente(limpiar = false) {
-  if (sockActual) {
-    try { sockActual.end(undefined); } catch (e) {}
-    sockActual = null;
-  }
-
-  if (limpiar && fs.existsSync('./sesion_wa')) {
-    fs.rmSync('./sesion_wa', { recursive: true, force: true });
-  }
-
-  const { state, saveCreds } = await useMultiFileAuthState('./sesion_wa');
-  const { version } = await fetchLatestBaileysVersion();
-  
-  const sock = makeWASocket({
-    version,
-    auth: state,
-    logger: pino({ level: 'silent' }),
-    printQRInTerminal: false,
-    browser: ['Ubuntu', 'Chrome', '20.0.04']
-  });
-  sockActual = sock;
-
-  sock.ev.on('creds.update', saveCreds);
-
-  sock.ev.on('connection.update', async (update) => {
-    const { connection, lastDisconnect, qr } = update;
-    if (qr) {
-      qrTexto = qr;
-      estado = 'Escanea este codigo QR con tu WhatsApp (Dispositivos vinculados):';
+  try {
+    if (sockActual) {
+      try { sockActual.end(undefined); } catch (e) {}
+      sockActual = null;
     }
-    if (connection === 'open') {
-      qrTexto = '';
-      estado = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
+
+    if (limpiar && fs.existsSync('./sesion_wa')) {
+      fs.rmSync('./sesion_wa', { recursive: true, force: true });
     }
-    if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut && sock.authState.creds.registered) {
-        setTimeout(() => iniciarAgente(false), 3000);
+
+    const { state, saveCreds } = await useMultiFileAuthState('./sesion_wa');
+    const { version } = await fetchLatestBaileysVersion();
+    
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      logger: pino({ level: 'silent' }),
+      printQRInTerminal: false,
+      browser: ['Ubuntu', 'Chrome', '20.0.04']
+    });
+    sockActual = sock;
+
+    sock.ev.on('creds.update', saveCreds);
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect, qr } = update;
+      if (qr) {
+        qrTexto = qr;
+        estado = 'Escanea este codigo QR con tu WhatsApp:';
       }
-    }
-  });
+      if (connection === 'open') {
+        qrTexto = '';
+        estado = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
+      }
+      if (connection === 'close') {
+        const code = lastDisconnect?.error?.output?.statusCode;
+        estado = 'Conexion cerrada (codigo ' + code + '). Reconectando...';
+        if (code !== DisconnectReason.loggedOut) {
+          setTimeout(() => iniciarAgente(false), 3000);
+        }
+      }
+    });
 
-  sock.ev.on('messages.upsert', async ({ messages }) => {
-    const msg = messages;
-    if (!msg || !msg.message || msg.key.fromMe) return;
-    const chatId = msg.key.remoteJid;
-    const texto = msg.message.conversation || msg.message.extendedTextMessage?.text;
-    if (!texto) return;
+    sock.ev.on('messages.upsert', async ({ messages }) => {
+      const msg = messages;
+      if (!msg || !msg.message || msg.key.fromMe) return;
+      const chatId = msg.key.remoteJid;
+      const texto = msg.message.conversation || msg.message.extendedTextMessage?.text;
+      if (!texto) return;
 
-    const memoria = cargarMemoria();
-    if (!memoria[chatId]) memoria[chatId] = [];
-    memoria[chatId].push({ rol: 'Usuario', texto });
-    if (memoria[chatId].length > 15) memoria[chatId].shift();
+      const memoria = cargarMemoria();
+      if (!memoria[chatId]) memoria[chatId] = [];
+      memoria[chatId].push({ rol: 'Usuario', texto });
+      if (memoria[chatId].length > 15) memoria[chatId].shift();
 
-    const historial = memoria[chatId].map(m => `${m.rol}: ${m.texto}`).join('\n');
-    const prompt = `Eres un agente inteligente y util en WhatsApp. Recuerdas el historial con este usuario para resolver sus dudas de forma natural y directa.\n\nHistorial reciente:\n${historial}\n\nResponde al ultimo mensaje:`;
+      const historial = memoria[chatId].map(m => `${m.rol}: ${m.texto}`).join('\n');
+      const prompt = `Eres un agente inteligente y util en WhatsApp. Recuerdas el historial con este usuario para resolver sus dudas de forma natural y directa.\n\nHistorial reciente:\n${historial}\n\nResponde al ultimo mensaje:`;
 
-    try {
-      const res = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt
-      });
-      const respuesta = res.text;
-      memoria[chatId].push({ rol: 'Agente', texto: respuesta });
-      guardarMemoria(memoria);
-      await sock.sendMessage(chatId, { text: respuesta });
-    } catch (err) {
-      console.error('Error Gemini:', err);
-    }
-  });
+      try {
+        const res = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: prompt
+        });
+        const respuesta = res.text;
+        memoria[chatId].push({ rol: 'Agente', texto: respuesta });
+        guardarMemoria(memoria);
+        await sock.sendMessage(chatId, { text: respuesta });
+      } catch (err) {
+        console.error('Error Gemini:', err);
+      }
+    });
+  } catch (err) {
+    estado = 'Error interno: ' + err.message;
+  }
 }
 
 app.get('/nuevo-qr', (req, res) => {
   qrTexto = '';
-  estado = 'Generando QR...';
+  estado = 'Conectando con WhatsApp...';
   iniciarAgente(true);
   setTimeout(() => res.redirect('/'), 4000);
 });
@@ -105,6 +110,7 @@ app.get('/', (req, res) => {
     : '';
   res.send(`
     <div style="font-family:sans-serif; padding:20px; text-align:center;">
+      <meta http-equiv="refresh" content="5">
       <h1>Agente WhatsApp Activo</h1>
       <h3 style="color:#25D366">${estado}</h3>
       ${imgQR}
@@ -116,5 +122,5 @@ app.get('/', (req, res) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log('Servidor web listo en puerto', PORT);
-  if (fs.existsSync('./sesion_wa')) iniciarAgente(false);
+  iniciarAgente(false);
 });
