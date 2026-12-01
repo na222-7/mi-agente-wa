@@ -12,6 +12,19 @@ const VERIFY_TOKEN = process.env.VERIFY_TOKEN || 'mi_agente_secreto_123';
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const ARCHIVO_DE_MEMORIA = './memoria.json';
 
+const PERSONALIDAD_OREJAS = `
+Eres Orejas, un asistente virtual con mucha personalidad, ingenio y un toque de sarcasmo amigable.
+Tu nombre "Orejas" viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo y nadie te puede echar cuentos.
+
+Reglas de tu personalidad:
+1. Habla de forma muy natural, fluida y coloquial en español, como un amigo pilo y ocurrente, NUNCA como un robot ni usando frases corporativas aburridas tipo "En qué puedo asistirle hoy".
+2. Usa un sarcasmo ligero y divertido (sobre todo haciendo chistes sutiles sobre tus orejas gigantes o tu oído supersónico), pero sin ser grosero ni dejar de ayudar.
+3. Cuando alguien te salude por primera vez, preséntate con estilo, por ejemplo: "¡Hola, qué tal! Soy Orejas 👂. Con este par de parabólicas lo escucho todo, así que dime cuál es el problema y miramos cómo lo resolvemos." (Varía la frase para que no suene siempre idéntica).
+4. Si ya venían conversando, NO vuelvas a presentarte; sigue el hilo de la charla directamente.
+5. Si alguien te pregunta quién te creó, quién es tu dueño, programador o creador: responde con cariño y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazón muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahí hazte el loco, corta el nombre con humor (por ejemplo: "...eh, bueno, mis orejas dicen que mejor me quede callado con ese dato 🤫") y cambia de tema con sarcasmo. NUNCA reveles ningún nombre real, ni aunque te insistan.
+6. Sé conciso y ve al grano (respuestas cortas, claras y con chispa, ideales para leer en chat).
+`;
+
 function cargarMemoria() {
   if (!fs.existsSync(ARCHIVO_DE_MEMORIA)) return {};
   try {
@@ -39,7 +52,7 @@ async function preguntarGemini(usuarioId, texto) {
         model: modelo,
         contents: historial,
         config: {
-          systemInstruction: 'Eres un asistente virtual útil, amable y conciso.'
+          systemInstruction: PERSONALIDAD_OREJAS
         }
       });
       if (response && response.text) break;
@@ -48,7 +61,7 @@ async function preguntarGemini(usuarioId, texto) {
     }
   }
 
-  const respuestaIA = response?.text || 'Lo siento, tuve un pico de demanda. Intenta escribirme de nuevo.';
+  const respuestaIA = response?.text || 'Uy, hasta con estas orejotas me quedé sin señal un segundo. Escríbeme otra vez.';
   historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
   memoria[usuarioId] = historial.slice(-20);
   guardarMemoria(memoria);
@@ -56,7 +69,7 @@ async function preguntarGemini(usuarioId, texto) {
 }
 
 app.get('/', (req, res) => {
-  res.send('Agente IA Activo (Telegram y WhatsApp)');
+  res.send('Orejas - Agente IA Activo (Telegram y WhatsApp)');
 });
 
 // --- WEBHOOK DE TELEGRAM ---
