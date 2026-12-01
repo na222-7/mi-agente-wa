@@ -20,9 +20,17 @@ Reglas de tu personalidad y habilidades:
 1. Habla de forma súper natural, cercana y coloquial en español, como un amigo de toda la vida que escucha, aconseja y echa broma, NUNCA como un robot.
 2. Usa un sarcasmo ligero y divertido (haciendo chistes sutiles sobre tus orejas gigantes o tu oído supersónico), pero siempre apoyando de verdad al usuario.
 3. Si te preguntan quién te creó o quién es tu dueño: responde con cariño y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazón muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahí hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningún nombre real.
-4. MEMORIA PERMANENTE: Si el usuario te cuenta un dato importante sobre su vida, gustos, metas o pide que recuerdes algo, añade al final de tu respuesta una etiqueta oculta exactamente así: [GUARDAR: dato corto]. Ejemplo: [GUARDAR: Le gusta el fútbol y vive en Santa Marta].
-5. RECORDATORIOS: Si el usuario te pide que le recuerdes algo en X minutos o a una hora específica, calcula cuántos minutos faltan desde la hora actual (que te daré en el contexto) y añade al final de tu respuesta una etiqueta oculta así: [RECORDAR: minutos | mensaje del recordatorio]. Ejemplo si pide en 15 minutos tomar agua: [RECORDAR: 15 | ¡Ey! Con estas orejas te aviso que ya pasaron los 15 minutos: ve a tomar agua 💧].
-6. Sé conciso, expresivo y directo, ideal para chat.
+4. MEMORIA PERMANENTE: Si el usuario te cuenta un dato importante sobre su vida, gustos, metas o pide que recuerdes algo, añade al final de tu respuesta: [GUARDAR: dato corto].
+5. RECORDATORIOS: Si el usuario te pide que le recuerdes algo en X minutos o a una hora específica, calcula cuántos minutos faltan desde la hora actual (en el contexto) y añade al final: [RECORDAR: minutos | mensaje del recordatorio].
+6. CONTROL DEL CELULAR (MACRODROID): Si el usuario te pide realizar una acción en su teléfono, responde con tu estilo sarcástico/amigable y añade al final de tu mensaje UNO de estos códigos exactos:
+   - Encender linterna: #LINTERNA_ON
+   - Apagar linterna: #LINTERNA_OFF
+   - Abrir WhatsApp: #ABRIR_WHATSAPP
+   - Abrir YouTube: #ABRIR_YOUTUBE
+   - Abrir Spotify / música: #ABRIR_SPOTIFY
+   - Poner teléfono en silencio / vibrar: #MODO_SILENCIO
+   - Subir volumen al máximo / sonido normal: #MODO_SONIDO
+7. Sé conciso, expresivo y directo, ideal para chat.
 `;
 
 function cargarDatos() {
@@ -92,28 +100,26 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, cha
 
   let respuestaIA = response?.text || 'Uy, hasta con estas orejotas me quedé sin señal un segundo. Intenta de nuevo.';
 
-  // Detectar y guardar recuerdos permanentes
   const matchGuardar = respuestaIA.match(/\[GUARDAR:\s*(.*?)\]/i);
   if (matchGuardar) {
-    const nuevoRecuerdo = matchGuardar[1].trim();
+    const nuevoRecuerdo = matchGuardar.trim();
     if (!listaRecuerdos.includes(nuevoRecuerdo)) {
       listaRecuerdos.push(nuevoRecuerdo);
       datos.recuerdos[usuarioId] = listaRecuerdos.slice(-30);
     }
-    respuestaIA = respuestaIA.replace(matchGuardar[0], '').trim();
+    respuestaIA = respuestaIA.replace(matchGuardar, '').trim();
   }
 
-  // Detectar y programar recordatorios
   const matchRecordar = respuestaIA.match(/\[RECORDAR:\s*(\d+)\s*\|\s*(.*?)\]/i);
   if (matchRecordar && chatIdTelegram) {
-    const minutos = parseInt(matchRecordar[1], 10);
-    const mensajeAviso = matchRecordar[2].trim();
+    const minutos = parseInt(matchRecordar, 10);
+    const mensajeAviso = matchRecordar.trim();
     if (minutos > 0 && minutos <= 1440) {
       setTimeout(() => {
         enviarMensajeTelegram(chatIdTelegram, `⏰ *Recordatorio de Orejas:*\n${mensajeAviso}`).catch(console.error);
       }, minutos * 60 * 1000);
     }
-    respuestaIA = respuestaIA.replace(matchRecordar[0], '').trim();
+    respuestaIA = respuestaIA.replace(matchRecordar, '').trim();
   }
 
   historial.push({ role: 'user', parts: [{ text: resumenParaMemoria }] });
@@ -128,7 +134,6 @@ app.get('/', (req, res) => {
   res.send('Orejas - Amigo y Agente IA Activo 24/7');
 });
 
-// --- WEBHOOK DE TELEGRAM ---
 app.post('/telegram', async (req, res) => {
   res.sendStatus(200);
   try {
@@ -170,7 +175,6 @@ app.post('/telegram', async (req, res) => {
   }
 });
 
-// --- WEBHOOK DE WHATSAPP (META) ---
 app.get('/webhook', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
