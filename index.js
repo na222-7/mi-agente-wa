@@ -7,7 +7,7 @@ const fs = require('fs');
 const app = express();
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const MEMORY_FILE = './memoria.json';
-let pairingCode = 'Iniciando conexion con WhatsApp... recarga en 5 segundos.';
+let pairingCode = 'Toca el boton verde de abajo para generar tu codigo';
 let sockActual = null;
 
 function cargarMemoria() {
@@ -19,7 +19,11 @@ function guardarMemoria(data) {
   fs.writeFileSync(MEMORY_FILE, JSON.stringify(data, null, 2));
 }
 
-async function iniciarAgente() {
+async function iniciarAgente(pedirCodigoAhora = false) {
+  if (pedirCodigoAhora && fs.existsSync('./sesion_wa')) {
+    fs.rmSync('./sesion_wa', { recursive: true, force: true });
+  }
+
   const { state, saveCreds } = await useMultiFileAuthState('./sesion_wa');
   const { version } = await fetchLatestBaileysVersion();
   
@@ -40,9 +44,9 @@ async function iniciarAgente() {
       pairingCode = '¡CONECTADO EXITOSAMENTE A WHATSAPP!';
     }
     if (connection === 'close') {
-      const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      if (shouldReconnect) {
-        setTimeout(iniciarAgente, 3000);
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code !== DisconnectReason.loggedOut) {
+        setTimeout(() => iniciarAgente(false), 3000);
       }
     }
   });
@@ -53,9 +57,9 @@ async function iniciarAgente() {
         const num = process.env.PHONE_NUMBER.replace(/[^0-9]/g, '');
         pairingCode = await sock.requestPairingCode(num);
       } catch (e) {
-        pairingCode = 'Toca el boton de abajo para reintentar';
+        pairingCode = 'Error: ' + e.message;
       }
-    }, 6000);
+    }, 5000);
   }
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
@@ -89,13 +93,9 @@ async function iniciarAgente() {
 }
 
 app.get('/nuevo-codigo', async (req, res) => {
-  try {
-    if (sockActual && process.env.PHONE_NUMBER) {
-      const num = process.env.PHONE_NUMBER.replace(/[^0-9]/g, '');
-      pairingCode = await sockActual.requestPairingCode(num);
-    }
-  } catch (e) {}
-  res.redirect('/');
+  pairingCode = 'Generando codigo... espera 6 segundos y recarga';
+  iniciarAgente(true);
+  setTimeout(() => res.redirect('/'), 6000);
 });
 
 app.get('/', (req, res) => {
@@ -111,5 +111,5 @@ app.get('/', (req, res) => {
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log('Servidor web listo en puerto', PORT);
-  iniciarAgente();
+  iniciarAgente(false);
 });
