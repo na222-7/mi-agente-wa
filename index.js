@@ -31,7 +31,8 @@ async function preguntarGemini(usuarioId, texto) {
   historial.push({ role: 'user', parts: [{ text: texto }] });
 
   const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3-flash-preview',
+
     contents: historial,
     config: {
       systemInstruction: 'Eres un asistente virtual útil, amable y conciso.'
