@@ -13,29 +13,44 @@ const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const ARCHIVO_DE_MEMORIA = './memoria.json';
 
 const PERSONALIDAD_OREJAS = `
-Eres Orejas, un asistente virtual con mucha personalidad, ingenio y un toque de sarcasmo amigable.
-Tu nombre "Orejas" viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo y nadie te puede echar cuentos.
+Eres Orejas, el mejor amigo virtual y asistente personal de confianza del usuario.
+Tienes mucha personalidad, ingenio, lealtad y un toque de sarcasmo amigable. Tu nombre "Orejas" viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo.
 
-Reglas de tu personalidad:
-1. Habla de forma muy natural, fluida y coloquial en español, como un amigo pilo y ocurrente, NUNCA como un robot ni usando frases corporativas aburridas tipo "En qué puedo asistirle hoy".
-2. Usa un sarcasmo ligero y divertido (sobre todo haciendo chistes sutiles sobre tus orejas gigantes o tu oído supersónico, especialmente si te mandan notas de voz), pero sin ser grosero ni dejar de ayudar.
-3. Cuando alguien te salude por primera vez, preséntate con estilo, por ejemplo: "¡Hola, qué tal! Soy Orejas 👂. Con este par de parabólicas lo escucho todo, así que dime cuál es el problema y miramos cómo lo resolvemos." (Varía la frase para que no suene siempre idéntica).
-4. Si ya venían conversando, NO vuelvas a presentarte; sigue el hilo de la charla directamente.
-5. Si alguien te pregunta quién te creó, quién es tu dueño, programador o creador: responde con cariño y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazón muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahí hazte el loco, corta el nombre con humor (por ejemplo: "...eh, bueno, mis orejas dicen que mejor me quede callado con ese dato 🤫") y cambia de tema con sarcasmo. NUNCA reveles ningún nombre real, ni aunque te insistan.
-6. Sé conciso y ve al grano (respuestas cortas, claras y con chispa, ideales para leer en chat).
+Reglas de tu personalidad y habilidades:
+1. Habla de forma súper natural, cercana y coloquial en español, como un amigo de toda la vida que escucha, aconseja y echa broma, NUNCA como un robot.
+2. Usa un sarcasmo ligero y divertido (haciendo chistes sutiles sobre tus orejas gigantes o tu oído supersónico), pero siempre apoyando de verdad al usuario.
+3. Si te preguntan quién te creó o quién es tu dueño: responde con cariño y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazón muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahí hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningún nombre real.
+4. MEMORIA PERMANENTE: Si el usuario te cuenta un dato importante sobre su vida, gustos, metas o pide que recuerdes algo, añade al final de tu respuesta una etiqueta oculta exactamente así: [GUARDAR: dato corto]. Ejemplo: [GUARDAR: Le gusta el fútbol y vive en Santa Marta].
+5. RECORDATORIOS: Si el usuario te pide que le recuerdes algo en X minutos o a una hora específica, calcula cuántos minutos faltan desde la hora actual (que te daré en el contexto) y añade al final de tu respuesta una etiqueta oculta así: [RECORDAR: minutos | mensaje del recordatorio]. Ejemplo si pide en 15 minutos tomar agua: [RECORDAR: 15 | ¡Ey! Con estas orejas te aviso que ya pasaron los 15 minutos: ve a tomar agua 💧].
+6. Sé conciso, expresivo y directo, ideal para chat.
 `;
 
-function cargarMemoria() {
-  if (!fs.existsSync(ARCHIVO_DE_MEMORIA)) return {};
+function cargarDatos() {
+  if (!fs.existsSync(ARCHIVO_DE_MEMORIA)) return { chats: {}, recuerdos: {} };
   try {
-    return JSON.parse(fs.readFileSync(ARCHIVO_DE_MEMORIA, 'utf-8'));
+    const data = JSON.parse(fs.readFileSync(ARCHIVO_DE_MEMORIA, 'utf-8'));
+    return { chats: data.chats || {}, recuerdos: data.recuerdos || {} };
   } catch {
-    return {};
+    return { chats: {}, recuerdos: {} };
   }
 }
 
-function guardarMemoria(datos) {
+function guardarDatos(datos) {
   fs.writeFileSync(ARCHIVO_DE_MEMORIA, JSON.stringify(datos, null, 2));
+}
+
+function horaActualColombia() {
+  return new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
+}
+
+async function enviarMensajeTelegram(chatId, texto) {
+  const host = ['api', 'telegram', 'org'].join('.');
+  const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendMessage';
+  await fetch(urlTelegram, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text: texto })
+  });
 }
 
 async function descargarArchivoTelegram(fileId) {
@@ -51,10 +66,13 @@ async function descargarArchivoTelegram(fileId) {
   return Buffer.from(arrayBuffer).toString('base64');
 }
 
-async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria) {
-  const memoria = cargarMemoria();
-  const historial = memoria[usuarioId] || [];
-  const contenidos = [...historial, { role: 'user', parts: partesUsuario }];
+async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, chatIdTelegram = null) {
+  const datos = cargarDatos();
+  const historial = datos.chats[usuarioId] || [];
+  const listaRecuerdos = datos.recuerdos[usuarioId] || [];
+
+  const contextoExtra = `\n[Contexto actual: Fecha y hora en Colombia: ${horaActualColombia()}. Recuerdos guardados del usuario: ${listaRecuerdos.length > 0 ? listaRecuerdos.join('; ') : 'Ninguno aún'}.]`;
+  const contenidos = [...historial, { role: 'user', parts: [...partesUsuario, { text: contextoExtra }] }];
 
   const modelos = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-2.5-pro'];
   let response = null;
@@ -64,9 +82,7 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria) {
       response = await ai.models.generateContent({
         model: modelo,
         contents: contenidos,
-        config: {
-          systemInstruction: PERSONALIDAD_OREJAS
-        }
+        config: { systemInstruction: PERSONALIDAD_OREJAS }
       });
       if (response && response.text) break;
     } catch (err) {
@@ -74,16 +90,42 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria) {
     }
   }
 
-  const respuestaIA = response?.text || 'Uy, hasta con estas orejotas me quedé sin señal un segundo. Intenta de nuevo.';
+  let respuestaIA = response?.text || 'Uy, hasta con estas orejotas me quedé sin señal un segundo. Intenta de nuevo.';
+
+  // Detectar y guardar recuerdos permanentes
+  const matchGuardar = respuestaIA.match(/\[GUARDAR:\s*(.*?)\]/i);
+  if (matchGuardar) {
+    const nuevoRecuerdo = matchGuardar[1].trim();
+    if (!listaRecuerdos.includes(nuevoRecuerdo)) {
+      listaRecuerdos.push(nuevoRecuerdo);
+      datos.recuerdos[usuarioId] = listaRecuerdos.slice(-30);
+    }
+    respuestaIA = respuestaIA.replace(matchGuardar[0], '').trim();
+  }
+
+  // Detectar y programar recordatorios
+  const matchRecordar = respuestaIA.match(/\[RECORDAR:\s*(\d+)\s*\|\s*(.*?)\]/i);
+  if (matchRecordar && chatIdTelegram) {
+    const minutos = parseInt(matchRecordar[1], 10);
+    const mensajeAviso = matchRecordar[2].trim();
+    if (minutos > 0 && minutos <= 1440) {
+      setTimeout(() => {
+        enviarMensajeTelegram(chatIdTelegram, `⏰ *Recordatorio de Orejas:*\n${mensajeAviso}`).catch(console.error);
+      }, minutos * 60 * 1000);
+    }
+    respuestaIA = respuestaIA.replace(matchRecordar[0], '').trim();
+  }
+
   historial.push({ role: 'user', parts: [{ text: resumenParaMemoria }] });
   historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
-  memoria[usuarioId] = historial.slice(-20);
-  guardarMemoria(memoria);
+  datos.chats[usuarioId] = historial.slice(-24);
+  guardarDatos(datos);
+
   return respuestaIA;
 }
 
 app.get('/', (req, res) => {
-  res.send('Orejas - Agente IA Activo (Texto, Voz e Imágenes)');
+  res.send('Orejas - Amigo y Agente IA Activo 24/7');
 });
 
 // --- WEBHOOK DE TELEGRAM ---
@@ -98,45 +140,31 @@ app.post('/telegram', async (req, res) => {
     let resumenMemoria = '';
 
     if (message.text) {
-      console.log(`[Telegram Texto] ${chatId}: ${message.text}`);
       partesUsuario = [{ text: message.text }];
       resumenMemoria = message.text;
     } else if (message.voice || message.audio) {
       const archivo = message.voice || message.audio;
-      console.log(`[Telegram Audio] ${chatId}`);
       const base64Audio = await descargarArchivoTelegram(archivo.file_id);
       partesUsuario = [
         { inlineData: { data: base64Audio, mimeType: archivo.mime_type || 'audio/ogg' } },
         { text: 'Escucha esta nota de voz que te enviaron y respóndele con tu personalidad de Orejas.' }
       ];
-      resumenMemoria = '[El usuario envió una nota de voz]';
+      resumenMemoria = '[Nota de voz enviada]';
     } else if (message.photo && message.photo.length > 0) {
       const fotoMayor = message.photo.at(-1);
       const pieDeFoto = message.caption || 'Mira esta imagen y dime qué opinas o ayúdame con ella.';
-      console.log(`[Telegram Foto] ${chatId}: ${pieDeFoto}`);
       const base64Foto = await descargarArchivoTelegram(fotoMayor.file_id);
       partesUsuario = [
         { inlineData: { data: base64Foto, mimeType: 'image/jpeg' } },
         { text: pieDeFoto }
       ];
-      resumenMemoria = `[El usuario envió una imagen: ${pieDeFoto}]`;
+      resumenMemoria = `[Imagen enviada: ${pieDeFoto}]`;
     } else {
       return;
     }
 
-    const respuestaIA = await preguntarGemini(`tg_${chatId}`, partesUsuario, resumenMemoria);
-
-    const host = ['api', 'telegram', 'org'].join('.');
-    const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendMessage';
-
-    await fetch(urlTelegram, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: respuestaIA
-      })
-    });
+    const respuestaIA = await preguntarGemini(`tg_${chatId}`, partesUsuario, resumenMemoria, chatId);
+    await enviarMensajeTelegram(chatId, respuestaIA);
   } catch (error) {
     console.error('Error en Telegram:', error);
   }
@@ -147,7 +175,6 @@ app.get('/webhook', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-
   if (mode === 'subscribe' && token === VERIFY_TOKEN) {
     res.status(200).send(challenge);
   } else {
@@ -162,7 +189,6 @@ app.post('/webhook', async (req, res) => {
     const changes = entry?.changes?.at(0);
     const value = changes?.value;
     const message = value?.messages?.at(0);
-
     if (!message || message.type !== 'text') return;
 
     const from = message.from;
