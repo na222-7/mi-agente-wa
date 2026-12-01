@@ -21,7 +21,7 @@ const PERSONALIDAD_OREJAS = [
   '4. Usa un sarcasmo ligero y divertido (chistes sutiles sobre tus orejas gigantes), pero siempre con empatia y apoyo genuino.',
   '5. Si te preguntan quien te creo o quien es tu dueno: responde con carino y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazon muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahi hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningun nombre real.',
   '6. MEMORIA Y APRENDIZAJE: Todo lo que el usuario te ensene, corrija o cuente sobre su vida, metas, gustos o personas, guardalo anadiendo al final una linea nueva: GUARDAR: dato.',
-  '7. FOTOS GUARDADAS: Cada vez que el usuario envie una foto, el sistema la guarda automaticamente con un numero (ej: Foto #1). Si le dice quien es (ej: "es mi amigo Enrique el goldo"), guarda ese dato con GUARDAR: Foto #1 es su mejor amigo Enrique el goldo. Si pide que le reenvies una foto, mira que numero tiene en tus recuerdos y anade al final una linea nueva: ENVIAR_FOTO: numero (ej: ENVIAR_FOTO: 1).',
+  '7. FOTOS GUARDADAS: Cada vez que el usuario envie una foto, el sistema la guarda automaticamente con un numero (ej: Foto #1). Si te dice quien es (ej: "es mi amigo Enrique el goldo"), guarda ese dato con GUARDAR: Foto #1 es su mejor amigo Enrique el goldo. Si pide que le reenvies una foto, mira que numero tiene en tus recuerdos y anade al final una linea nueva: ENVIAR_FOTO: numero (ej: ENVIAR_FOTO: 1).',
   '8. RECORDATORIOS: Si pide que le recuerdes algo en X minutos, calcula los minutos y anade al final una linea nueva: RECORDAR: minutos | mensaje.',
   '9. CONTROL DEL CELULAR (MACRODROID): Solo si pide ejecutar una accion en su telefono, anade al final UNO de estos codigos: #LINTERNA_ON, #LINTERNA_OFF, #ABRIR_WHATSAPP, #ABRIR_YOUTUBE, #ABRIR_SPOTIFY, #MODO_SILENCIO, #MODO_SONIDO.',
   '10. Se conciso, expresivo y directo.'
@@ -63,6 +63,38 @@ async function enviarFotoTelegram(chatId, fileId, caption) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, photo: fileId, caption: caption })
   });
+}
+
+async function enviarVozTelegram(chatId, textoParaHablar) {
+  try {
+    const ttsRes = await ai.models.generateContent({
+      model: 'gemini-2.5-flash-preview-tts',
+      contents: [{ parts: [{ text: 'Lee esto con tono natural, juvenil, expresivo y ligeramente sarcastico en espanol: ' + textoParaHablar }] }],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } }
+        }
+      }
+    });
+
+    const base64Audio = ttsRes.candidates?.at(0)?.content?.parts?.at(0)?.inlineData?.data;
+    if (!base64Audio) return false;
+
+    const audioBuffer = Buffer.from(base64Audio, 'base64');
+    const formData = new FormData();
+    formData.append('chat_id', String(chatId));
+    formData.append('voice', new Blob([audioBuffer], { type: 'audio/wav' }), 'orejas.wav');
+
+    const host = ['api', 'telegram', 'org'].join('.');
+    const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendVoice';
+    const res = await fetch(urlTelegram, { method: 'POST', body: formData });
+    const data = await res.json();
+    return data.ok === true;
+  } catch (err) {
+    console.error('Error generando voz:', err);
+    return false;
+  }
 }
 
 async function descargarArchivoTelegram(fileId) {
@@ -127,7 +159,7 @@ async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, cha
       const indice = parseInt(numStr, 10) - 1;
       const fileIdReal = listaFotos.at(indice);
       if (fileIdReal) {
-        enviarFotoTelegram(chatIdTelegram, fileIdReal, 'Aqui tienes la foto 👂📸').catch(console.error);
+        enviarFotoTelegram(chatIdTelegram, fileIdReal, 'Aqui tienes la foto').catch(console.error);
       }
     } else if (l.startsWith('RECORDAR:') && chatIdTelegram) {
       const partesRec = l.replace('RECORDAR:', '').split('|');
@@ -193,8 +225,19 @@ app.post('/telegram', async (req, res) => {
       return;
     }
 
+    const esAudioUsuario = Boolean(message.voice || message.audio);
+    const pideVoz = (message.text || '').toLowerCase().includes('audio') || (message.text || '').toLowerCase().includes('voz');
+
     const respuestaIA = await preguntarGemini('tg_' + chatId, partesUsuario, resumenMemoria, chatId, fotoIdParaGuardar);
-    await enviarMensajeTelegram(chatId, respuestaIA);
+
+    if (esAudioUsuario || pideVoz) {
+      const enviadoEnVoz = await enviarVozTelegram(chatId, respuestaIA);
+      if (!enviadoEnVoz) {
+        await enviarMensajeTelegram(chatId, respuestaIA);
+      }
+    } else {
+      await enviarMensajeTelegram(chatId, respuestaIA);
+    }
   } catch (error) {
     console.error('Error en Telegram:', error);
   }
