@@ -32,7 +32,6 @@ async function preguntarGemini(usuarioId, texto) {
 
   const response = await ai.models.generateContent({
     model: 'gemini-3-flash-preview',
-
     contents: historial,
     config: {
       systemInstruction: 'Eres un asistente virtual útil, amable y conciso.'
@@ -63,7 +62,8 @@ app.post('/telegram', async (req, res) => {
 
     const respuestaIA = await preguntarGemini(`tg_${chatId}`, texto);
 
-    await fetch(`https://telegram.org{TELEGRAM_TOKEN}/sendMessage`, {
+    const urlTelegram = 'https://telegram.org' + TELEGRAM_TOKEN + '/sendMessage';
+    await fetch(urlTelegram, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -103,10 +103,11 @@ app.post('/webhook', async (req, res) => {
     const texto = message.text.body;
     const respuestaIA = await preguntarGemini(`wa_${from}`, texto);
 
-    await fetch(`https://facebook.com{PHONE_NUMBER_ID}/messages`, {
+    const urlMeta = 'https://facebook.com' + PHONE_NUMBER_ID + '/messages';
+    await fetch(urlMeta, {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${WHATSAPP_TOKEN}`,
+        'Authorization': 'Bearer ' + WHATSAPP_TOKEN,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
