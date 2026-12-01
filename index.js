@@ -22,12 +22,15 @@ function guardarMemoria(data) {
 async function iniciarAgente() {
   const { state, saveCreds } = await useMultiFileAuthState('./sesion_wa');
   const { version } = await fetchLatestBaileysVersion();
-  const sock = makeWASocket({
+  
+    const sock = makeWASocket({
     version,
     auth: state,
     logger: pino({ level: 'silent' }),
-    printQRInTerminal: false
+    printQRInTerminal: false,
+    browser: ['Ubuntu', 'Chrome', '20.0.04']
   });
+
 
   sock.ev.on('creds.update', saveCreds);
 
