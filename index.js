@@ -30,15 +30,25 @@ async function preguntarGemini(usuarioId, texto) {
   const historial = memoria[usuarioId] || [];
   historial.push({ role: 'user', parts: [{ text: texto }] });
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-3-flash-preview',
-    contents: historial,
-    config: {
-      systemInstruction: 'Eres un asistente virtual útil, amable y conciso.'
-    }
-  });
+  const modelos = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-2.5-pro'];
+  let response = null;
 
-  const respuestaIA = response.text || 'Lo siento, no pude procesar tu mensaje.';
+  for (const modelo of modelos) {
+    try {
+      response = await ai.models.generateContent({
+        model: modelo,
+        contents: historial,
+        config: {
+          systemInstruction: 'Eres un asistente virtual útil, amable y conciso.'
+        }
+      });
+      if (response && response.text) break;
+    } catch (err) {
+      console.log(`Modelo ${modelo} ocupado, probando siguiente...`);
+    }
+  }
+
+  const respuestaIA = response?.text || 'Lo siento, tuve un pico de demanda. Intenta escribirme de nuevo.';
   historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
   memoria[usuarioId] = historial.slice(-20);
   guardarMemoria(memoria);
@@ -62,7 +72,9 @@ app.post('/telegram', async (req, res) => {
 
     const respuestaIA = await preguntarGemini(`tg_${chatId}`, texto);
 
-    const urlTelegram = 'https://telegram.org' + TELEGRAM_TOKEN + '/sendMessage';
+    const host = ['api', 'telegram', 'org'].join('.');
+    const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendMessage';
+
     await fetch(urlTelegram, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -103,7 +115,9 @@ app.post('/webhook', async (req, res) => {
     const texto = message.text.body;
     const respuestaIA = await preguntarGemini(`wa_${from}`, texto);
 
-    const urlMeta = 'https://facebook.com' + PHONE_NUMBER_ID + '/messages';
+    const metaHost = ['graph', 'facebook', 'com'].join('.');
+    const urlMeta = 'https://' + metaHost + '/v21.0/' + PHONE_NUMBER_ID + '/messages';
+
     await fetch(urlMeta, {
       method: 'POST',
       headers: {
