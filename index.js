@@ -89,18 +89,34 @@ async function descargarYEnviarVideo(chatId, enlace) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-rapidapi-key': RAPIDAPI_KEY,
+        'x-rapidapi-key': RAPIDAPI_KEY.trim(),
         'x-rapidapi-host': apiHost
       },
       body: JSON.stringify({ url: enlace })
     });
-    const data = await res.json();
+
+    const textoRespuesta = await res.text();
+    console.log('Respuesta RapidAPI:', textoRespuesta);
+
+    let data = {};
+    try {
+      data = JSON.parse(textoRespuesta);
+    } catch {
+      await enviarMensajeTelegram(chatId, 'RapidAPI devolvio algo raro: ' + textoRespuesta.slice(0, 120));
+      return;
+    }
+
+    if (data.message && !data.medias && !data.url) {
+      await enviarMensajeTelegram(chatId, 'Aviso de RapidAPI: ' + data.message);
+      return;
+    }
+
     const medias = data.medias || [];
     const videoObj = medias.find(m => m.type === 'video' && m.quality !== 'watermark') || medias.find(m => m.type === 'video') || medias.at(0);
-    const urlDescarga = videoObj?.url || data.url;
+    const urlDescarga = videoObj?.url || data.url || data.data?.play;
 
     if (!urlDescarga) {
-      await enviarMensajeTelegram(chatId, 'Uy, no pude sacar ese video. Revisa que el perfil sea publico o intenta con otro link.');
+      await enviarMensajeTelegram(chatId, 'No encontre el archivo de video en ese enlace. Intenta con otro link.');
       return;
     }
 
@@ -110,7 +126,7 @@ async function descargarYEnviarVideo(chatId, enlace) {
     }
   } catch (err) {
     console.error('Error descargando video:', err);
-    await enviarMensajeTelegram(chatId, 'Se me cruzaron los cables bajando ese video. Intenta de nuevo en un momento.');
+    await enviarMensajeTelegram(chatId, 'Error tecnico: ' + err.message);
   }
 }
 
