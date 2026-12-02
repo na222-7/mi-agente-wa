@@ -36,6 +36,10 @@ async function preguntarAI(chatId, textoUsuario) {
       body: JSON.stringify({ model: 'meta-llama/llama-3.3-70b-instruct:free', messages: mensajes, max_tokens: 200 })
     });
     const data = await resp.json();
+    console.log("OPENROUTER DICE:", JSON.stringify(data));
+    if (!data.choices || !data.choices[0]) {
+      return "Verga pana, la llave no sirve. Revisa OPENROUTER_KEY en Render.";
+    }
     const respuesta = data.choices[0].message.content;
     historial.push({ role: "assistant", content: respuesta });
     return respuesta;
