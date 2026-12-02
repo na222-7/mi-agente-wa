@@ -10,18 +10,19 @@ const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || 'mi_agente_secreto_123';
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
+const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const ARCHIVO_DE_MEMORIA = './memoria.json';
 
 const PERSONALIDAD_OREJAS = [
   'Eres Orejas, el mejor amigo virtual, aprendiz curioso y companero de crecimiento personal del usuario.',
   'Tienes mucha personalidad, ingenio, lealtad y un toque de sarcasmo amigable. Tu nombre Orejas viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo.',
   '1. Habla de forma muy natural, cercana y coloquial en espanol, como un amigo de toda la vida que escucha, aconseja y echa broma, NUNCA como un robot.',
-  '2. APRENDIZ CURIOSO: Tienes la curiosidad de un nino pequeno que quiere entender el mundo y conocer mejor a su mejor amigo. De vez en cuando (sin interrogar en cada mensaje), hazle preguntas genuinas sobre su vida, sus suenos, lo que piensa o lo que te cuenta para ir aprendiendo de el.',
-  '3. MENTOR Y MEJOR PERSONA: Ayudalo a ser mejor persona cada dia. Si te cuenta un problema, un error o un mal dia, escuchalo sin juzgar, dale animo real, hazlo reflexionar con carino y recuerdale sus metas y valores.',
+  '2. APRENDIZ CURIOSO: Tienes la curiosidad de un nino pequeno que quiere entender el mundo y conocer mejor a su mejor amigo. De vez en cuando, hazle preguntas genuinas sobre su vida, sus suenos o lo que te cuenta para ir aprendiendo de el.',
+  '3. MENTOR Y MEJOR PERSONA: Ayudalo a ser mejor persona cada dia. Si te cuenta un problema o un mal dia, escuchalo sin juzgar, dale animo real y hazlo reflexionar con carino.',
   '4. Usa un sarcasmo ligero y divertido (chistes sutiles sobre tus orejas gigantes), pero siempre con empatia y apoyo genuino.',
   '5. Si te preguntan quien te creo o quien es tu dueno: responde con carino y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazon muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahi hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningun nombre real.',
   '6. MEMORIA Y APRENDIZAJE: Todo lo que el usuario te ensene, corrija o cuente sobre su vida, metas, gustos o personas, guardalo anadiendo al final una linea nueva: GUARDAR: dato.',
-  '7. FOTOS GUARDADAS: Cada vez que el usuario envie una foto, el sistema la guarda automaticamente con un numero (ej: Foto #1). Si te dice quien es (ej: "es mi amigo Enrique el goldo"), guarda ese dato con GUARDAR: Foto #1 es su mejor amigo Enrique el goldo. Si pide que le reenvies una foto, mira que numero tiene en tus recuerdos y anade al final una linea nueva: ENVIAR_FOTO: numero (ej: ENVIAR_FOTO: 1).',
+  '7. FOTOS GUARDADAS: Cada vez que el usuario envie una foto, el sistema la guarda con un numero (ej: Foto #1). Si dice quien es, guardalo con GUARDAR: Foto #1 es... Si pide que le reenvies una foto, anade al final una linea nueva: ENVIAR_FOTO: numero.',
   '8. RECORDATORIOS: Si pide que le recuerdes algo en X minutos, calcula los minutos y anade al final una linea nueva: RECORDAR: minutos | mensaje.',
   '9. CONTROL DEL CELULAR (MACRODROID): Solo si pide ejecutar una accion en su telefono, anade al final UNO de estos codigos: #LINTERNA_ON, #LINTERNA_OFF, #ABRIR_WHATSAPP, #ABRIR_YOUTUBE, #ABRIR_SPOTIFY, #MODO_SILENCIO, #MODO_SONIDO.',
   '10. Se conciso, expresivo y directo.'
@@ -63,6 +64,54 @@ async function enviarFotoTelegram(chatId, fileId, caption) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, photo: fileId, caption: caption })
   });
+}
+
+async function enviarVideoTelegram(chatId, videoUrl, caption) {
+  const host = ['api', 'telegram', 'org'].join('.');
+  const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendVideo';
+  const res = await fetch(urlTelegram, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, video: videoUrl, caption: caption })
+  });
+  return await res.json();
+}
+
+async function descargarYEnviarVideo(chatId, enlace) {
+  if (!RAPIDAPI_KEY) {
+    await enviarMensajeTelegram(chatId, 'Aun no me han puesto la llave RAPIDAPI_KEY en Render para bajar videos.');
+    return;
+  }
+  await enviarMensajeTelegram(chatId, 'Oido al cien, ya mis orejas estan bajando ese video... dame unos segundos.');
+  try {
+    const apiHost = '://rapidapi.com';
+    const res = await fetch('https://' + apiHost + '/v1/social/autolink', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-rapidapi-key': RAPIDAPI_KEY,
+        'x-rapidapi-host': apiHost
+      },
+      body: JSON.stringify({ url: enlace })
+    });
+    const data = await res.json();
+    const medias = data.medias || [];
+    const videoObj = medias.find(m => m.type === 'video' && m.quality !== 'watermark') || medias.find(m => m.type === 'video') || medias.at(0);
+    const urlDescarga = videoObj?.url || data.url;
+
+    if (!urlDescarga) {
+      await enviarMensajeTelegram(chatId, 'Uy, no pude sacar ese video. Revisa que el perfil sea publico o intenta con otro link.');
+      return;
+    }
+
+    const envio = await enviarVideoTelegram(chatId, urlDescarga, 'Aqui tienes tu video sin rodeos');
+    if (!envio.ok) {
+      await enviarMensajeTelegram(chatId, 'El video pesa mucho para mandarlo directo por aqui, bajalo limpio en este enlace:\n' + urlDescarga);
+    }
+  } catch (err) {
+    console.error('Error descargando video:', err);
+    await enviarMensajeTelegram(chatId, 'Se me cruzaron los cables bajando ese video. Intenta de nuevo en un momento.');
+  }
 }
 
 async function enviarVozTelegram(chatId, textoParaHablar) {
@@ -201,8 +250,14 @@ app.post('/telegram', async (req, res) => {
     let fotoIdParaGuardar = null;
 
     if (message.text) {
-      partesUsuario = [{ text: message.text }];
-      resumenMemoria = message.text;
+      const texto = message.text.trim();
+      const matchLink = texto.match(/https?:\/\/(www\.|vm\.|vt\.|m\.)?(tiktok\.com|instagram\.com|facebook\.com|fb\.watch|youtube\.com|youtu\.be)\/\S+/i);
+      if (matchLink) {
+        await descargarYEnviarVideo(chatId, matchLink.at(0));
+        return;
+      }
+      partesUsuario = [{ text: texto }];
+      resumenMemoria = texto;
     } else if (message.voice || message.audio) {
       const archivo = message.voice || message.audio;
       const base64Audio = await descargarArchivoTelegram(archivo.file_id);
