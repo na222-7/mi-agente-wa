@@ -26,13 +26,17 @@ async function preguntarAI(chatId, textoUsuario) {
   historial.push({ role: "user", parts: [{ text: textoUsuario }] });
   if (historial.length > 20) historial.shift();
   try {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${KEY}`, {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${KEY}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ system_instruction: { parts: [{ text: "Eres Orejas, un pana venezolano, jodedor, amigable, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp." }] }, contents: historial })
+      body: JSON.stringify({ 
+        system_instruction: { parts: [{ text: "Eres Orejas, un pana venezolano, maracucho, del estado zulia, jodedor, amigable, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp, maximo 2 lineas." }] }, 
+        contents: historial 
+      })
     });
     const data = await resp.json();
     console.log("GEMINI DICE:", JSON.stringify(data));
+    if (!data.candidates || !data.candidates[0]) return "Verga pana, Gemini me dio error, revisa la key.";
     const respuesta = data.candidates[0].content.parts[0].text;
     historial.push({ role: "model", parts: [{ text: respuesta }] });
     return respuesta;
@@ -46,4 +50,5 @@ bot.on('message', async (msg) => {
   const respuesta = await preguntarAI(chatId, text);
   bot.sendMessage(chatId, respuesta);
 });
+
 app.listen(PORT, () => console.log(`Orejas pro en ${PORT}`));
