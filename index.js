@@ -4,7 +4,7 @@ const app = express();
 app.use(express.json());
 
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
-const OPENAI_KEY = process.env.OPENAI_API_KEY || process.env.OPENAI_KEY;
+const GEMINI_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
@@ -19,81 +19,78 @@ async function tgSend(chatId, text) {
     body: JSON.stringify({ chat_id: chatId, text })
   }).then(r => r.json());
 }
+
 async function tgVideo(chatId, url, caption) {
   return fetch(`${TG_API}/sendVideo`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, video: url, caption: caption || '' })
+    body: JSON.stringify({ chat_id: chatId, video: url, caption: caption })
   }).then(r => r.json());
 }
 
 async function descargarVideo(chatId, enlace) {
   if (!RAPIDAPI_KEY) { await tgSend(chatId, 'Falta RAPIDAPI_KEY en Render'); return; }
-  await tgSend(chatId, 'Oído, bajando con mis orejas...');
+  await tgSend(chatId, 'Oido, bajando...');
+
   let urlLimpia = enlace.split('?')[0].split(' ')[0].trim();
-  if (urlLimpia.includes('instagram.com') && !urlLimpia.endsWith('/')) urlLimpia += '/';
-  console.log('Bajando:', urlLimpia);
+  if ((urlLimpia.includes('instagram.com') || urlLimpia.includes('facebook.com')) && urlLimpia.endsWith('/')) urlLimpia = urlLimpia.slice(0, -1);
+
   try {
-    const host1 = 'social-download-all-in-one.p.rapidapi.com';
-    const res1 = await fetch('https://' + host1 + '/v1/social/autolink', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-rapidapi-key': RAPIDAPI_KEY.trim(), 'x-rapidapi-host': host1 },
+    const res = await fetch('https://social-download-all-in-one.p.rapidapi.com/v1/social/autolink', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-rapidapi-key': RAPIDAPI_KEY },
       body: JSON.stringify({ url: urlLimpia })
     });
-    const data1 = JSON.parse(await res1.text());
-    let url1 = null;
-    if (data1.medias && data1.medias.length) url1 = (data1.medias.find(m => m.type === 'video') || data1.medias[0]).url;
-    else if (data1.data) url1 = data1.data.videoUrl || data1.data.url;
+    const data = await res.json();
+    let url1 = data?.medias?.[0]?.url || data?.url || data?.data?.videoUrl || data?.data?.url;
     if (url1) {
-      const envio = await tgVideo(chatId, url1, 'Listo, sin marca 🐰');
-      if (envio.ok) return;
+      await tgVideo(chatId, url1, 'Listo, sin marca');
+      return;
     }
   } catch(e) { console.log('Fallo 1:', e.message); }
   try {
-    const res2 = await fetch('https://api.nexoracle.com/api/download?url=' + encodeURIComponent(urlLimpia));
+    const res2 = await fetch(`https://api.nexoracle.com/api/download?url=${encodeURIComponent(urlLimpia)}`);
     const data2 = await res2.json();
     let url2 = data2?.result?.url || data2?.url || data2?.downloadUrl;
-    if (url2) {
-      const envio2 = await tgVideo(chatId, url2, 'Listo, con respaldo 🐰');
-      if (envio2.ok) return;
-    }
+    if (url2) { await tgVideo(chatId, url2, 'Listo, con respaldo'); return; }
   } catch(e) { console.log('Fallo 2:', e.message); }
-  await tgSend(chatId, 'Ese link está privado o Instagram/Facebook lo bloqueó. Prueba copiando con Copiar enlace directo del video.');
+  await tgSend(chatId, 'Ese link esta privado de Instagram/Facebook lo baje mal');
 }
 
 async function chatIA(chatId, texto) {
-  if (!OPENAI_KEY) { await tgSend(chatId, 'Falta OPENAI key'); return; }
+  if (!GEMINI_KEY) { await tgSend(chatId, 'Falta GEMINI key en Render'); return; }
   const historial = memoria[chatId] || [];
-  historial.push({ role: 'user', content: texto });
+  historial.push({ role: 'user', parts: [{ text: texto }] });
+
   try {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${GEMINI_KEY}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${OPENAI_KEY}` },
-      body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'system', content: 'Eres Orejas, un bot colombiano, amigable, con orejas de conejo.' }, ...historial.slice(-10)] })
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: historial,
+        generationConfig: { temperature: 0.7 }
+      })
     });
     const data = await res.json();
-    const reply = data.choices?.[0]?.message?.content || 'No te entendí';
-    historial.push({ role: 'assistant', content: reply });
+    let reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'No te entendi, repiteme';
     memoria[chatId] = historial;
     await tgSend(chatId, reply);
   } catch(e) { await tgSend(chatId, 'Error IA: ' + e.message); }
 }
 
-app.post('/webhook/telegram', async (req, res) => {
+app.post('/webhook', async (req, res) => {
+  try {
+    const msg = req.body.message;
+    if (!msg || !msg.text) return res.sendStatus(200);
+    const chatId = msg.chat.id;
+    const texto = msg.text;
+    if (texto.includes('http')) {
+      await descargarVideo(chatId, texto);
+    } else {
+      await chatIA(chatId, texto);
+    }
+  } catch(e) { console.log(e); }
   res.sendStatus(200);
-  const msg = req.body.message;
-  if (!msg || !msg.text) return;
-  const chatId = msg.chat.id;
-  const texto = msg.text.trim();
-  if (texto.includes('http')) await descargarVideo(chatId, texto);
-  else await chatIA(chatId, texto);
 });
 
-app.get('/webhook', (req, res) => {
-  if (req.query['hub.verify_token'] === 'orejas_123') res.send(req.query['hub.challenge']);
-  else res.sendStatus(403);
-});
-
-app.get('/', (req, res) => res.send('Orejas vivo 🐰'));
-
+app.get('/', (req, res) => res.send('Bot vivo con Gemini'));
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log('Orejas en puerto ' + PORT));
+app.listen(PORT, () => console.log('vivo en ' + PORT));
