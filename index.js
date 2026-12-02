@@ -207,10 +207,8 @@ res.send('Orejas esta despierto y escuchando.');
 });
 app.post('/telegram', async (req, res) => {
 res.sendStatus(200);
+const matchUrl = texto.split(' ').find(p => p.startsWith('http'));
 
-const matchUrl = texto.match(new RegExp('https?://(www\\.)?(tiktok\\.com|vm\\.tiktok\\.com|vt\\.tiktok\\.com|instagram\\.com|facebook\\.com|fb\\.watch|youtube\\.com|youtu\\.be|x\\.com|twitter\\.com)\\S+', 'i'));
-
-  
 if (!msg || !msg.chat) return;
 const chatId = msg.chat.id;
 const userId = msg.from?.id || chatId;
