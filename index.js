@@ -310,7 +310,50 @@ app.post('/telegram', async (req, res) => {
   }
 });
 
-app.get('/webhook', (req, res
+app.get('/webhook', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+  if (mode === 'subscribe' && token === VERIFY_TOKEN) {
+    res.status(200).send(challenge);
+  } else {
+    res.sendStatus(403);
+  }
+});
+
+app.post('/webhook', async (req, res) => {
+  res.sendStatus(200);
+  try {
+    const entry = req.body?.entry?.at(0);
+    const value = entry?.changes?.at(0)?.value;
+    const message = value?.messages?.at(0);
+    if (!message || !message.text) return;
+    const from = message.from;
+    const texto = message.text.body;
+    const respuesta = await consultarOrejas(from, [{ text: texto }], null);
+    const waHost = ['graph', 'facebook', 'com'].join('.');
+    await fetch('https://' + waHost + '/v21.0/' + PHONE_NUMBER_ID + '/messages', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + WHATSAPP_TOKEN,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: from,
+        text: { body: respuesta }
+      })
+    });
+  } catch (err) {
+    console.error('Error en WhatsApp:', err);
+  }
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log('Orejas escuchando en el puerto ' + PORT);
+});
+
 
 
 
