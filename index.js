@@ -4,7 +4,7 @@ const TelegramBot = require('node-telegram-bot-api');
 
 const TOKEN = '9072338741:AAFqXhnTsEteGY7xaeERNNpnGU0cO9RN3z8';
 const URL = 'https://whatsapp-ai-agent-nyhi.onrender.com';
-const KEY = process.env.OPENROUTER_KEY;
+const KEY = process.env.GEMINI_API_KEY;
 const PORT = process.env.PORT || 10000;
 
 const app = express();
@@ -23,27 +23,20 @@ app.get('/', (req, res) => res.send('Orejas vivo'));
 
 async function preguntarAI(chatId, textoUsuario) {
   const historial = getHistorial(chatId);
-  historial.push({ role: "user", content: textoUsuario });
+  historial.push({ role: "user", parts: [{ text: textoUsuario }] });
   if (historial.length > 20) historial.shift();
-  const mensajes = [
-    { role: "system", content: "Eres Orejas, un pana venezolano, jodedor, amigable, hablas con slang venezolano: chamo, pana, verga, arrecho, fino. Respuestas cortas como WhatsApp." },
-    ...historial
-  ];
   try {
-    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${KEY}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${KEY}` },
-      body: JSON.stringify({ model: 'meta-llama/llama-3.3-70b-instruct:free', messages: mensajes, max_tokens: 200 })
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ system_instruction: { parts: [{ text: "Eres Orejas, un pana venezolano, jodedor, amigable, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp." }] }, contents: historial })
     });
     const data = await resp.json();
-    console.log("OPENROUTER DICE:", JSON.stringify(data));
-    if (!data.choices || !data.choices[0]) {
-      return "Verga pana, la llave no sirve. Revisa OPENROUTER_KEY en Render.";
-    }
-    const respuesta = data.choices[0].message.content;
-    historial.push({ role: "assistant", content: respuesta });
+    console.log("GEMINI DICE:", JSON.stringify(data));
+    const respuesta = data.candidates[0].content.parts[0].text;
+    historial.push({ role: "model", parts: [{ text: respuesta }] });
     return respuesta;
-  } catch (e) { console.log(e); return "Verga chamo, se me fue el internet, repiteme."; }
+  } catch (e) { console.log(e); return "Verga chamo, se me fue el internet."; }
 }
 
 bot.on('message', async (msg) => {
