@@ -177,4 +177,144 @@ async function descargarArchivoTelegram(fileId) {
   const infoData = await infoRes.json();
   if (!infoData.ok) throw new Error('No se pudo obtener el archivo de Telegram');
   const fileUrl = 'https://' + host + '/file/b' + 'ot' + TELEGRAM_TOKEN + '/' + infoData.result.file_path;
-  const fileRes = await fetch(
+  
+    const fileRes = await fetch(fileUrl);
+  const arrayBuffer = await fileRes.arrayBuffer();
+  return Buffer.from(arrayBuffer).toString('base64');
+}
+
+async function consultarOrejas(userId, partesUsuario, chatId) {
+  const datos = cargarDatos();
+  const id = String(userId);
+  if (!datos.chats[id]) datos.chats[id] = [];
+  if (!datos.recuerdos[id]) datos.recuerdos[id] = [];
+  const listaRecuerdos =
+    datos.recuerdos[id].length > 0 ? datos.recuerdos[id].join('\n- ') : 'Ninguno todavia.';
+  const historial = datos.chats[id].slice(-12);
+  const instrucciones = [
+    PERSONALIDAD_OREJAS,
+    'Hora actual en Colombia: ' + horaActualColombia(),
+    'Recuerdos sobre el usuario:\n- ' + listaRecuerdos
+  ].join('\n\n');
+  const contents = [...historial, { role: 'user', parts: partesUsuario }];
+  const res = await ai.models.generateContent({
+    model: 'gemini-2.5-flash',
+    contents: contents,
+    config: { systemInstruction: instrucciones }
+  });
+  let respuesta = res.text || 'Mis orejas se quedaron en blanco, repiteme eso.';
+  const lineas = respuesta.split('\n');
+  const lineasLimpias = [];
+  for (const linea of lineas) {
+    const l = linea.trim();
+    if (l.startsWith('GUARDAR:')) {
+      const dato = l.replace('GUARDAR:', '').trim();
+      if (dato) datos.recuerdos[id].push(dato);
+    } else if (l.startsWith('ENVIAR_FOTO:') && chatId) {
+      const num = l.replace('ENVIAR_FOTO:', '').replace('#', '').trim();
+      const fileId = datos.fotos[num];
+      if (fileId) await enviarFotoTelegram(chatId, fileId, 'Foto #' + num);
+    } else if (l.startsWith('RECORDAR:') && chatId) {
+      const partesRec = l.replace('RECORDAR:', '').split('|');
+      const mins = parseInt(partesRec.at(0), 10);
+      const msgRec = (partesRec.at(1) || 'Recordatorio de Orejas').trim();
+      if (!isNaN(mins) && mins > 0) {
+        setTimeout(() => {
+          enviarMensajeTelegram(chatId, 'Recordatorio de tus orejas favoritas: ' + msgRec);
+        }, mins * 60000);
+      }
+    } else {
+      lineasLimpias.push(linea);
+    }
+  }
+  const textoFinal = lineasLimpias.join('\n').trim();
+  const textoResumenUsuario = partesUsuario.find(p => p.text)?.text || '[Archivo multimedia]';
+  datos.chats[id].push({ role: 'user', parts: [{ text: textoResumenUsuario }] });
+  datos.chats[id].push({ role: 'model', parts: [{ text: textoFinal }] });
+  guardarDatos(datos);
+  return textoFinal;
+}
+
+app.get('/', (req, res) => {
+  res.send('Orejas esta despierto y escuchando.');
+});
+
+app.post('/telegram', async (req, res) => {
+  res.sendStatus(200);
+
+  const msg = req.body?.message || req.body?.edited_message;
+  if (!msg || !msg.chat) return;
+
+  const chatId = msg.chat.id;
+  const userId = msg.from?.id || chatId;
+  const texto = (msg.text || msg.caption || '').trim();
+
+  try {
+    const matchUrl = texto.split(/\s+/).find(p => /^https?:\/\//i.test(p));
+    if (matchUrl) {
+      await descargarYEnviarVideo(chatId, matchUrl);
+      return;
+    }
+
+    if (msg.photo && msg.photo.length > 0) {
+      const fotoGrande = msg.photo.at(-1);
+      const datos = cargarDatos();
+      const numFoto = Object.keys(datos.fotos).length + 1;
+      datos.fotos[String(numFoto)] = fotoGrande.file_id;
+      guardarDatos(datos);
+
+      const base64Img = await descargarArchivoTelegram(fotoGrande.file_id);
+      const avisoFoto = `El usuario envio una imagen (guardada como Foto #${numFoto}). ${texto || 'Comenta sobre la foto.'}`;
+      const respuesta = await consultarOrejas(
+        userId,
+        [
+          { text: avisoFoto },
+          { inlineData: { mimeType: 'image/jpeg', data: base64Img } }
+        ],
+        chatId
+      );
+
+      await enviarMensajeTelegram(chatId, respuesta);
+      return;
+    }
+
+    if (msg.voice) {
+      const base64Audio = await descargarArchivoTelegram(msg.voice.file_id);
+      const respuesta = await consultarOrejas(
+        userId,
+        [
+          { text: 'Escucha esta nota de voz del usuario y responde de forma natural:' },
+          { inlineData: { mimeType: 'audio/ogg', data: base64Audio } }
+        ],
+        chatId
+      );
+
+      const enviadoVoz = await enviarVozTelegram(chatId, respuesta);
+      if (!enviadoVoz) await enviarMensajeTelegram(chatId, respuesta);
+      return;
+    }
+
+    if (texto) {
+      const pideVoz = /responde con voz|mandame un audio|hablame|nota de voz/i.test(texto);
+      const respuesta = await consultarOrejas(userId, [{ text: texto }], chatId);
+
+      if (pideVoz) {
+        const enviadoVoz = await enviarVozTelegram(chatId, respuesta);
+        if (!enviadoVoz) await enviarMensajeTelegram(chatId, respuesta);
+      } else {
+        await enviarMensajeTelegram(chatId, respuesta);
+      }
+    }
+  } catch (err) {
+    console.error('Error en Telegram:', err);
+  }
+});
+
+app.get('/webhook', (req, res
+
+
+
+
+
+
+  
