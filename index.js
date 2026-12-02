@@ -84,7 +84,7 @@ async function descargarYEnviarVideo(chatId, enlace) {
   }
   await enviarMensajeTelegram(chatId, 'Oido al cien, ya mis orejas estan bajando ese video... dame unos segundos.');
   try {
-    const apiHost = '://rapidapi.com';
+    const apiHost = ['social', 'download', 'all', 'in', 'one'].join('-') + '.p.' + ['rapidapi', 'com'].join('.');
     const res = await fetch('https://' + apiHost + '/v1/social/autolink', {
       method: 'POST',
       headers: {
