@@ -91,6 +91,6 @@ app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
 });
 
-app.get('/', (req, res) => res.send('Bot vivo con Gemini'));
+app.get('/', (req, res) => res.send('Orejas vivo mmgvooo 🤪🐰'));
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log('vivo en ' + PORT));
