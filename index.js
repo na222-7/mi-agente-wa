@@ -19,7 +19,7 @@ function getHistorial(chatId) {
 }
 
 app.post('/webhook', (req, res) => { bot.processUpdate(req.body); res.sendStatus(200); });
-app.get('/', (req, res) => res.send('Orejas vivo - OpenRouter'));
+app.get('/', (req, res) => res.send('Orejas vivo'));
 
 bot.on('message', async (msg) => {
   const chatId = msg.chat.id;
@@ -30,36 +30,40 @@ bot.on('message', async (msg) => {
   historial.push({ role: "user", content: text });
   if (historial.length > 20) historial.shift();
 
-  try {
-    const resp = await fetch(`https://openrouter.ai/api/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 
-        'Authorization': `Bearer ${KEY}`, 
-        'Content-Type': 'application/json',
-        'HTTP-Referer': URL,
-        'X-Title': 'Orejas Bot'
-      },
-      body: JSON.stringify({
-        model: "meta-llama/llama-3.3-70b-instruct:free",
-        messages: [
-          { role: "system", content: "Eres Orejas, un pana venezolano, jodedor, amigable, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp, maximo 2 lineas." },
-          ...historial
-        ]
-      })
-    });
-    const data = await resp.json();
-    console.log("OPENROUTER DICE:", JSON.stringify(data));
-    
-    if (!data.choices || !data.choices[0]) {
-      return bot.sendMessage(chatId, "Verga pana, OpenRouter me dio error, revisa la key.");
-    }
-    const respuesta = data.choices[0].message.content;
-    historial.push({ role: "assistant", content: respuesta });
-    bot.sendMessage(chatId, respuesta);
-  } catch (e) { 
-    console.log(e); 
-    bot.sendMessage(chatId, "Verga chamo, se me fue el internet."); 
+  // ESTOS 3 SON GRATIS Y ESTAN VIVOS HOY
+  const modelos = [
+    "deepseek/deepseek-chat-v3-0324:free",
+    "qwen/qwen3-235b-a22b:free",
+    "meta-llama/llama-3.1-8b-instruct:free"
+  ];
+
+  for (const modelo of modelos) {
+    try {
+      const resp = await fetch(`https://openrouter.ai/api/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 
+          'Authorization': `Bearer ${KEY}`, 
+          'Content-Type': 'application/json',
+          'HTTP-Referer': URL
+        },
+        body: JSON.stringify({
+          model: modelo,
+          messages: [
+            { role: "system", content: "Eres Orejas, un pana venezolano, jodedor, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp, maximo 2 lineas." },
+            ...historial
+          ]
+        })
+      });
+      const data = await resp.json();
+      console.log(`MODELO ${modelo} DICE:`, JSON.stringify(data));
+      if (data.choices && data.choices[0]) {
+        const respuesta = data.choices[0].message.content;
+        historial.push({ role: "assistant", content: respuesta });
+        return bot.sendMessage(chatId, respuesta);
+      }
+    } catch (e) { console.log("Fallo modelo", modelo, e); }
   }
+  bot.sendMessage(chatId, "Verga chamo, los 3 modelos gratis estan colapsados, dale en 1 min.");
 });
 
 app.listen(PORT, () => console.log(`Orejas pro en ${PORT}`));
