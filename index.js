@@ -207,16 +207,14 @@ res.send('Orejas esta despierto y escuchando.');
 });
 app.post('/telegram', async (req, res) => {
 res.sendStatus(200);
-const matchUrl = texto.split(' ').find(p => p.startsWith('http'));
-
 if (!msg || !msg.chat) return;
 const chatId = msg.chat.id;
 const userId = msg.from?.id || chatId;
 const texto = msg.text || msg.caption || '';
 try {
-const matchUrl = texto.match(/https?://(www.)?(tiktok.com|tiktok.com|tiktok.com|instagram.com|facebook.com|fb.watch|youtube.com|youtu.be|x.com|twitter.com)[^\s]+/i);
+const matchUrl = texto.split(' ').find(p => p.startsWith('http'));
 if (matchUrl) {
-await descargarYEnviarVideo(chatId, matchUrl.at(0));
+await descargarYEnviarVideo(chatId, matchUrl);
 return;
 }
 if (msg.photo && msg.photo.length > 0) {
