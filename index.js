@@ -26,21 +26,24 @@ async function preguntarAI(chatId, textoUsuario) {
   historial.push({ role: "user", parts: [{ text: textoUsuario }] });
   if (historial.length > 20) historial.shift();
   try {
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${KEY}`, {
+    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${KEY}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ 
-        system_instruction: { parts: [{ text: "Eres Orejas, un pana venezolano, maracucho, del estado zulia, jodedor, amigable, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp, maximo 2 lineas." }] }, 
+        system_instruction: { parts: [{ text: "Eres Orejas, un pana venezolano, jodedor, amigable, hablas con slang: chamo, pana, verga, arrecho. Respuestas cortas como WhatsApp, maximo 2 lineas." }] }, 
         contents: historial 
       })
     });
     const data = await resp.json();
     console.log("GEMINI DICE:", JSON.stringify(data));
-    if (!data.candidates || !data.candidates[0]) return "Verga pana, Gemini me dio error, revisa la key.";
+    if (!data.candidates || !data.candidates[0]) {
+      console.log("ERROR COMPLETO:", JSON.stringify(data));
+      return "Verga pana, Gemini me dio error, revisa la key.";
+    }
     const respuesta = data.candidates[0].content.parts[0].text;
     historial.push({ role: "model", parts: [{ text: respuesta }] });
     return respuesta;
-  } catch (e) { console.log(e); return "Verga chamo, se me fue el internet."; }
+  } catch (e) { console.log(e); return "Verga chamo, se me fue el internet mmgv@@@@ Ya parece Venezuela de pana ."; }
 }
 
 bot.on('message', async (msg) => {
@@ -51,4 +54,4 @@ bot.on('message', async (msg) => {
   bot.sendMessage(chatId, respuesta);
 });
 
-app.listen(PORT, () => console.log(`Orejas pro en ${PORT}`));
+app.listen(PORT, () => console.log(`Orejasx100pre en ${PORT}`));
