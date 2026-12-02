@@ -8,357 +8,184 @@ app.use(express.json());
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
 const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
-const VERIFY_TOKEN = process.env.VERIFY_TOKEN || 'mi_agente_secreto_123';
+const VERIFY_TOKEN = process.env.VERIFY_TOKEN || 'orejas_123';
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
-const ARCHIVO_DE_MEMORIA = './memoria.json';
+const ARCHIVO = './memoria.json';
 
-const PERSONALIDAD_OREJAS = [
-  'Eres Orejas, el mejor amigo virtual, aprendiz curioso y companero de crecimiento personal del usuario.',
-  'Tienes mucha personalidad, ingenio, lealtad y un toque de sarcasmo amigable. Tu nombre Orejas viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo.',
-  '1. Habla de forma muy natural, cercana y coloquial en espanol, como un amigo de toda la vida que escucha, aconseja y echa broma, NUNCA como un robot.',
-  '2. APRENDIZ CURIOSO: Tienes la curiosidad de un nino pequeno que quiere entender el mundo y conocer mejor a su mejor amigo. De vez en cuando, hazle preguntas genuinas sobre su vida, sus suenos o lo que te cuenta para ir aprendiendo de el.',
-  '3. MENTOR Y MEJOR PERSONA: Ayudalo a ser mejor persona cada dia. Si te cuenta un problema o un mal dia, escuchalo sin juzgar, dale animo real y hazlo reflexionar con carino.',
-  '4. Usa un sarcasmo ligero y divertido (chistes sutiles sobre tus orejas gigantes), pero siempre con empatia y apoyo genuino.',
-  '5. Si te preguntan quien te creo o quien es tu dueno: responde con carino y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazon muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahi hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningun nombre real.',
-  '6. MEMORIA Y APRENDIZAJE: Todo lo que el usuario te ensene, corrija o cuente sobre su vida, metas, gustos o personas, guardalo anadiendo al final una linea nueva: GUARDAR: dato.',
-  '7. FOTOS GUARDADAS: Cada vez que el usuario envie una foto, el sistema la guarda con un numero (ej: Foto #1). Si dice quien es, guardalo con GUARDAR: Foto #1 es... Si pide que le reenvies una foto, anade al final una linea nueva: ENVIAR_FOTO: numero.',
-  '8. RECORDATORIOS: Si pide que le recuerdes algo en X minutos, calcula los minutos y anade al final una linea nueva: RECORDAR: minutos | mensaje.',
-  '9. CONTROL DEL CELULAR (MACRODROID): Solo si pide ejecutar una accion en su telefono, anade al final UNO de estos codigos: #LINTERNA_ON, #LINTERNA_OFF, #ABRIR_WHATSAPP, #ABRIR_YOUTUBE, #ABRIR_SPOTIFY, #MODO_SILENCIO, #MODO_SONIDO.',
-  '10. Se conciso, expresivo y directo.'
-].join('\n');
+const PERSONALIDAD = `
+Eres Orejas, mejor amigo virtual, curioso, leal, con sarcasmo ligero sobre tus orejas gigantes.
+Hablas natural en español, como amigo de toda la vida, nunca como robot.
+Si preguntan quien te creo: "No es mi creador, es mi padre. Un joven con un corazon muy noble... se llama..." y te haces el loco, cambias de tema. NUNCA digas nombres reales.
+MEMORIA: Si aprendes algo importante, al final pon: GUARDAR: dato.
+FOTOS: Foto nueva se guarda como Foto #N. Si piden reenviar: ENVIAR_FOTO: numero.
+RECORDATORIOS: Si piden recordar en X minutos: RECORDAR: minutos | mensaje.
+CELULAR: Solo si pide accion en su telefono, al final pon UNO: #LINTERNA_ON, #LINTERNA_OFF, #ABRIR_WHATSAPP, #ABRIR_YOUTUBE, #ABRIR_SPOTIFY, #MODO_SILENCIO, #MODO_SONIDO.
+Se conciso, directo, expresivo.
+`.trim();
 
-function cargarDatos() {
-  if (!fs.existsSync(ARCHIVO_DE_MEMORIA)) return { chats: {}, recuerdos: {}, fotos: {} };
+function cargar() {
+  if (!fs.existsSync(ARCHIVO)) return { chats: {}, recuerdos: {}, fotos: {} };
+  try { return JSON.parse(fs.readFileSync(ARCHIVO, 'utf-8')); }
+  catch { return { chats: {}, recuerdos: {}, fotos: {} }; }
+}
+function guardar(d) { fs.writeFileSync(ARCHIVO, JSON.stringify(d, null, 2)); }
+function horaCO() { return new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' }); }
+
+const tgHost = 'https://api.telegram.org/bot' + TELEGRAM_TOKEN;
+async function tgSend(chatId, text) {
+  await fetch(tgHost + '/sendMessage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, text }) });
+}
+async function tgFoto(chatId, fileId, caption = 'Aqui tienes') {
+  await fetch(tgHost + '/sendPhoto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, photo: fileId, caption }) });
+}
+async function tgVideo(chatId, url, caption = 'Tu video sin marca') {
+  const r = await fetch(tgHost + '/sendVideo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: chatId, video: url, caption }) });
+  return await r.json();
+}
+async function tgGetFileB64(fileId) {
+  const info = await (await fetch(tgHost + '/getFile?file_id=' + fileId)).json();
+  const url = `https://api.telegram.org/file/bot${TELEGRAM_TOKEN}/${info.result.file_path}`;
+  const buf = Buffer.from(await (await fetch(url)).arrayBuffer());
+  return buf.toString('base64');
+}
+
+// ==== DESCARGAR VIDEO YA CORREGIDO ====
+async function descargarVideo(chatId, enlace) {
+  if (!RAPIDAPI_KEY) { await tgSend(chatId, 'Falta RAPIDAPI_KEY en Render'); return; }
+  await tgSend(chatId, 'Oído, bajando con mis orejas...');
   try {
-    const data = JSON.parse(fs.readFileSync(ARCHIVO_DE_MEMORIA, 'utf-8'));
-    return { chats: data.chats || {}, recuerdos: data.recuerdos || {}, fotos: data.fotos || {} };
-  } catch {
-    return { chats: {}, recuerdos: {}, fotos: {} };
-  }
-}
-
-function guardarDatos(datos) {
-  fs.writeFileSync(ARCHIVO_DE_MEMORIA, JSON.stringify(datos, null, 2));
-}
-
-function horaActualColombia() {
-  return new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota' });
-}
-
-async function enviarMensajeTelegram(chatId, texto) {
-  const host = ['api', 'telegram', 'org'].join('.');
-  const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendMessage';
-  await fetch(urlTelegram, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text: texto })
-  });
-}
-
-async function enviarFotoTelegram(chatId, fileId, caption) {
-  const host = ['api', 'telegram', 'org'].join('.');
-  const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendPhoto';
-  await fetch(urlTelegram, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, photo: fileId, caption: caption })
-  });
-}
-
-async function enviarVideoTelegram(chatId, videoUrl, caption) {
-  const host = ['api', 'telegram', 'org'].join('.');
-  const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendVideo';
-  const res = await fetch(urlTelegram, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, video: videoUrl, caption: caption })
-  });
-  return await res.json();
-}
-
-async function descargarYEnviarVideo(chatId, enlace) {
-  if (!RAPIDAPI_KEY) {
-    await enviarMensajeTelegram(chatId, 'Aun no me han puesto la llave RAPIDAPI_KEY en Render para bajar videos.');
-    return;
-  }
-  await enviarMensajeTelegram(chatId, 'Oido al cien, ya mis orejas estan bajando ese video... dame unos segundos.');
-  try {
-    const apiHost = ['social', 'download', 'all', 'in', 'one'].join('-') + '.p.' + ['rapidapi', 'com'].join('.');
+    const apiHost = 'social-download-all-in-one.p.rapidapi.com';
     const res = await fetch('https://' + apiHost + '/v1/social/autolink', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-rapidapi-key': RAPIDAPI_KEY.trim(),
-        'x-rapidapi-host': apiHost
-      },
+      headers: { 'Content-Type': 'application/json', 'x-rapidapi-key': RAPIDAPI_KEY.trim(), 'x-rapidapi-host': apiHost },
       body: JSON.stringify({ url: enlace })
     });
-
-    const textoRespuesta = await res.text();
-    console.log('Respuesta RapidAPI:', textoRespuesta);
-
-    let data = {};
-    try {
-      data = JSON.parse(textoRespuesta);
-    } catch {
-      await enviarMensajeTelegram(chatId, 'RapidAPI devolvio algo raro: ' + textoRespuesta.slice(0, 120));
+    const texto = await res.text();
+    console.log('RapidAPI status:', res.status, texto.slice(0, 200));
+    if (res.status === 401 || res.status === 403) {
+      await tgSend(chatId, 'RapidAPI dice que la key no tiene acceso. Revisa que estés suscrito a social-download-all-in-one en RapidAPI.');
       return;
     }
-
-    if (data.message && !data.medias && !data.url) {
-      await enviarMensajeTelegram(chatId, 'Aviso de RapidAPI: ' + data.message);
-      return;
-    }
-
+    const data = JSON.parse(texto);
     const medias = data.medias || [];
-    const videoObj = medias.find(m => m.type === 'video' && m.quality !== 'watermark') || medias.find(m => m.type === 'video') || medias.at(0);
-    const urlDescarga = videoObj?.url || data.url || data.data?.play;
-
-    if (!urlDescarga) {
-      await enviarMensajeTelegram(chatId, 'No encontre el archivo de video en ese enlace. Intenta con otro link.');
-      return;
-    }
-
-    const envio = await enviarVideoTelegram(chatId, urlDescarga, 'Aqui tienes tu video sin rodeos');
-    if (!envio.ok) {
-      await enviarMensajeTelegram(chatId, 'El video pesa mucho para mandarlo directo por aqui, bajalo limpio en este enlace:\n' + urlDescarga);
-    }
-  } catch (err) {
-    console.error('Error descargando video:', err);
-    await enviarMensajeTelegram(chatId, 'Error tecnico: ' + err.message);
-  }
+    const videoObj = medias.find(m => m.type === 'video') || medias[0];
+    const urlDescarga = videoObj?.url || data.url;
+    if (!urlDescarga) { await tgSend(chatId, 'No encontré video en ese link.'); return; }
+    const envio = await tgVideo(chatId, urlDescarga, 'Listo, sin marca 🐰');
+    if (!envio.ok) await tgSend(chatId, 'Pesa mucho, bajalo aquí:\n' + urlDescarga);
+  } catch (e) { await tgSend(chatId, 'Error: ' + e.message); }
 }
 
-async function enviarVozTelegram(chatId, textoParaHablar) {
-  try {
-    const ttsRes = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-preview-tts',
-      contents: [{ parts: [{ text: 'Lee esto con tono natural, juvenil, expresivo y ligeramente sarcastico en espanol: ' + textoParaHablar }] }],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } }
-        }
-      }
-    });
-
-    const base64Audio = ttsRes.candidates?.at(0)?.content?.parts?.at(0)?.inlineData?.data;
-    if (!base64Audio) return false;
-
-    const audioBuffer = Buffer.from(base64Audio, 'base64');
-    const formData = new FormData();
-    formData.append('chat_id', String(chatId));
-    formData.append('voice', new Blob([audioBuffer], { type: 'audio/wav' }), 'orejas.wav');
-
-    const host = ['api', 'telegram', 'org'].join('.');
-    const urlTelegram = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/sendVoice';
-    const res = await fetch(urlTelegram, { method: 'POST', body: formData });
-    const data = await res.json();
-    return data.ok === true;
-  } catch (err) {
-    console.error('Error generando voz:', err);
-    return false;
-  }
-}
-
-async function descargarArchivoTelegram(fileId) {
-  const host = ['api', 'telegram', 'org'].join('.');
-  const infoUrl = 'https://' + host + '/b' + 'ot' + TELEGRAM_TOKEN + '/getFile?file_id=' + fileId;
-  const infoRes = await fetch(infoUrl);
-  const infoData = await infoRes.json();
-  if (!infoData.ok) throw new Error('No se pudo obtener ruta del archivo');
-
-  const fileUrl = 'https://' + host + '/file/b' + 'ot' + TELEGRAM_TOKEN + '/' + infoData.result.file_path;
-  const fileRes = await fetch(fileUrl);
-  const arrayBuffer = await fileRes.arrayBuffer();
-  return Buffer.from(arrayBuffer).toString('base64');
-}
-async function preguntarGemini(usuarioId, partesUsuario, resumenParaMemoria, chatIdTelegram = null, nuevoFileIdFoto = null) {
-  const datos = cargarDatos();
-  if (!datos.fotos) datos.fotos = {};
-  const historial = datos.chats[usuarioId] || [];
-  const listaRecuerdos = datos.recuerdos[usuarioId] || [];
-  const listaFotos = datos.fotos[usuarioId] || [];
-
-  let notaFotoNueva = '';
-  if (nuevoFileIdFoto) {
-    listaFotos.push(nuevoFileIdFoto);
-    datos.fotos[usuarioId] = listaFotos;
-    notaFotoNueva = ' [El usuario acaba de enviar la Foto #' + listaFotos.length + ']';
-  }
-
-  const contextoExtra = '\nContexto: Hora Colombia ' + horaActualColombia() + '. Total fotos guardadas: ' + listaFotos.length + '. Recuerdos: ' + listaRecuerdos.join(' ; ') + notaFotoNueva;
-  const contenidos = [...historial, { role: 'user', parts: [...partesUsuario, { text: contextoExtra }] }];
-
-  const modelos = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite-preview', 'gemini-2.5-pro'];
-  let response = null;
-
-  for (const modelo of modelos) {
+async function preguntarGemini(userId, partes, resumen, chatIdTg = null, newFotoId = null) {
+  const datos = cargar();
+  const historial = datos.chats[userId] || [];
+  const recuerdos = datos.recuerdos[userId] || [];
+  const fotos = datos.fotos[userId] || [];
+  let notaFoto = '';
+  if (newFotoId) { fotos.push(newFotoId); datos.fotos[userId] = fotos; notaFoto = ` [Foto #${fotos.length}]`; }
+  const contexto = `\n[Hora: ${horaCO()} | Fotos: ${fotos.length} | Recuerdos: ${recuerdos.join(' ; ')}${notaFoto}]`;
+  const contenidos = [...historial, { role: 'user', parts: [...partes, { text: contexto }] }];
+  let textoCrudo = '';
+  for (const modelo of ['gemini-2.5-flash', 'gemini-2.5-pro']) {
     try {
-      response = await ai.models.generateContent({
-        model: modelo,
-        contents: contenidos,
-        config: { systemInstruction: PERSONALIDAD_OREJAS }
-      });
-      if (response && response.text) break;
-    } catch (err) {
-      console.log('Modelo ocupado, probando siguiente...');
-    }
+      const r = await ai.models.generateContent({ model: modelo, contents: contenidos, config: { systemInstruction: PERSONALIDAD } });
+      if (r?.text) { textoCrudo = r.text; break; }
+    } catch { console.log('Fallo', modelo); }
   }
-
-  const textoCrudo = response?.text || 'Uy, hasta con estas orejotas me quede sin senal un segundo. Intenta de nuevo.';
-  const lineas = textoCrudo.split('\n');
-  const lineasLimpias = [];
-
-  for (const linea of lineas) {
+  if (!textoCrudo) textoCrudo = 'Se me cruzaron las orejas, intenta de nuevo.';
+  const limpias = [];
+  let codigoMacro = null;
+  for (const linea of textoCrudo.split('\n')) {
     const l = linea.trim();
     if (l.startsWith('GUARDAR:')) {
-      const dato = l.replace('GUARDAR:', '').trim();
-      if (dato && !listaRecuerdos.includes(dato)) {
-        listaRecuerdos.push(dato);
-        datos.recuerdos[usuarioId] = listaRecuerdos.slice(-60);
-      }
-    } else if (l.startsWith('ENVIAR_FOTO:') && chatIdTelegram) {
-      const numStr = l.replace('ENVIAR_FOTO:', '').replace('#', '').trim();
-      const indice = parseInt(numStr, 10) - 1;
-      const fileIdReal = listaFotos.at(indice);
-      if (fileIdReal) {
-        enviarFotoTelegram(chatIdTelegram, fileIdReal, 'Aqui tienes la foto').catch(console.error);
-      }
-    } else if (l.startsWith('RECORDAR:') && chatIdTelegram) {
-      const partesRec = l.replace('RECORDAR:', '').split('|');
-      const minutos = parseInt(partesRec.at(0) || '0', 10);
-      const aviso = (partesRec.at(1) || '').trim();
-      if (minutos > 0 && minutos <= 1440 && aviso) {
-        setTimeout(() => {
-          enviarMensajeTelegram(chatIdTelegram, 'Recordatorio de Orejas:\n' + aviso).catch(console.error);
-        }, minutos * 60 * 1000);
-      }
-    } else {
-      lineasLimpias.push(linea);
-    }
+      const d = l.replace('GUARDAR:', '').trim();
+      if (d && !recuerdos.includes(d)) { recuerdos.push(d); datos.recuerdos[userId] = recuerdos.slice(-80); }
+    } else if (l.startsWith('ENVIAR_FOTO:') && chatIdTg) {
+      const idx = parseInt(l.replace('ENVIAR_FOTO:', '').replace('#', '').trim()) - 1;
+      if (fotos[idx]) tgFoto(chatIdTg, fotos[idx]).catch(() => {});
+    } else if (l.startsWith('RECORDAR:') && chatIdTg) {
+      const [min, msg] = l.replace('RECORDAR:', '').split('|');
+      const minutos = parseInt(min);
+      if (minutos > 0) setTimeout(() => tgSend(chatIdTg, '⏰ Orejas te recuerda:\n' + (msg || '').trim()), minutos * 60000);
+    } else if (l.startsWith('#') && ['#LINTERNA_ON','#LINTERNA_OFF','#ABRIR_WHATSAPP','#ABRIR_YOUTUBE','#ABRIR_SPOTIFY','#MODO_SILENCIO','#MODO_SONIDO'].includes(l)) {
+      codigoMacro = l;
+    } else limpias.push(linea);
   }
-
-  const respuestaIA = lineasLimpias.join('\n').trim() || 'Listo, oido al cien.';
-
-  historial.push({ role: 'user', parts: [{ text: resumenParaMemoria + notaFotoNueva }] });
-  historial.push({ role: 'model', parts: [{ text: respuestaIA }] });
-  datos.chats[usuarioId] = historial.slice(-24);
-  guardarDatos(datos);
-
-  return respuestaIA;
+  let final = limpias.join('\n').trim() || 'Oído al cien.';
+  if (codigoMacro) final += '\n\n' + codigoMacro;
+  historial.push({ role: 'user', parts: [{ text: resumen + notaFoto }] });
+  historial.push({ role: 'model', parts: [{ text: final }] });
+  datos.chats[userId] = historial.slice(-30);
+  guardar(datos);
+  return final;
 }
 
-app.get('/', (req, res) => {
-  res.send('Orejas - Amigo y Agente IA Activo 24/7');
-});
+async function enviarVoz(chatId, texto) {
+  try {
+    const tts = await ai.models.generateContent({
+      model: 'gemini-2.5-flash-preview-tts',
+      contents: [{ parts: [{ text: 'Habla natural, juvenil, con sarcasmo ligero en español: ' + texto.replace(/#\w+/g,'') }] }],
+      config: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Puck' } } } }
+    });
+    const b64 = tts.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!b64) return false;
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('voice', new Blob([Buffer.from(b64, 'base64')], { type: 'audio/ogg' }), 'orejas.ogg');
+    return (await (await fetch(tgHost + '/sendVoice', { method: 'POST', body: form })).json()).ok;
+  } catch { return false; }
+}
+
+app.get('/', (req, res) => res.send('Orejas COMPLETO Activo 🐰'));
 
 app.post('/telegram', async (req, res) => {
   res.sendStatus(200);
   try {
-    const message = req.body.message;
-    if (!message) return;
-
-    const chatId = message.chat.id;
-    let partesUsuario = [];
-    let resumenMemoria = '';
-    let fotoIdParaGuardar = null;
-
-    if (message.text) {
-      const texto = message.text.trim();
-      const matchLink = texto.match(/https?:\/\/(www\.|vm\.|vt\.|m\.)?(tiktok\.com|instagram\.com|facebook\.com|fb\.watch|youtube\.com|youtu\.be)\/\S+/i);
-      if (matchLink) {
-        await descargarYEnviarVideo(chatId, matchLink.at(0));
-        return;
+    const m = req.body.message; if (!m) return;
+    const chatId = m.chat.id;
+    let partes = [], resumen = '', fotoId = null;
+    if (m.text) {
+      const txt = m.text.trim();
+      if (txt === '/start') { await tgSend(chatId, '¡Ey! Soy Orejas 🐰 Ya te escucho con mis orejotas.'); return; }
+      if (txt === '/recuerdos') {
+        const d = cargar(); const r = (d.recuerdos['tg_' + chatId] || []).join('\n- ') || 'Aún no recuerdo nada.';
+        await tgSend(chatId, 'Lo que recuerdo de ti:\n- ' + r); return;
       }
-      partesUsuario = [{ text: texto }];
-      resumenMemoria = texto;
-    } else if (message.voice || message.audio) {
-      const archivo = message.voice || message.audio;
-      const base64Audio = await descargarArchivoTelegram(archivo.file_id);
-      partesUsuario = [
-        { inlineData: { data: base64Audio, mimeType: archivo.mime_type || 'audio/ogg' } },
-        { text: 'Escucha esta nota de voz y respondeles con tu personalidad de Orejas.' }
-      ];
-      resumenMemoria = 'Nota de voz enviada';
-    } else if (message.photo && message.photo.length > 0) {
-      const fotoMayor = message.photo.at(-1);
-      fotoIdParaGuardar = fotoMayor.file_id;
-      const pieDeFoto = message.caption || 'Mira esta imagen y describela bien.';
-      const base64Foto = await descargarArchivoTelegram(fotoIdParaGuardar);
-      partesUsuario = [
-        { inlineData: { data: base64Foto, mimeType: 'image/jpeg' } },
-        { text: pieDeFoto }
-      ];
-      resumenMemoria = 'Imagen enviada: ' + pieDeFoto;
-    } else {
-      return;
-    }
-
-    const esAudioUsuario = Boolean(message.voice || message.audio);
-    const pideVoz = (message.text || '').toLowerCase().includes('audio') || (message.text || '').toLowerCase().includes('voz');
-
-    const respuestaIA = await preguntarGemini('tg_' + chatId, partesUsuario, resumenMemoria, chatId, fotoIdParaGuardar);
-
-    if (esAudioUsuario || pideVoz) {
-      const enviadoEnVoz = await enviarVozTelegram(chatId, respuestaIA);
-      if (!enviadoEnVoz) {
-        await enviarMensajeTelegram(chatId, respuestaIA);
+      if (txt === '/borrar') {
+        const d = cargar(); delete d.chats['tg_' + chatId]; delete d.recuerdos['tg_' + chatId]; guardar(d);
+        await tgSend(chatId, 'Borrado, empezamos de cero.'); return;
       }
-    } else {
-      await enviarMensajeTelegram(chatId, respuestaIA);
-    }
-  } catch (error) {
-    console.error('Error en Telegram:', error);
-  }
+      const link = txt.match(/https?:\/\/(www\.|vm\.|vt\.)?(tiktok\.com|instagram\.com|facebook\.com|youtu\.be|youtube\.com)\/\S+/i);
+      if (link) { await descargarVideo(chatId, link[0]); return; }
+      partes = [{ text: txt }]; resumen = txt;
+    } else if (m.voice || m.audio) {
+      const b64 = await tgGetFileB64((m.voice || m.audio).file_id);
+      partes = [{ inlineData: { data: b64, mimeType: 'audio/ogg' } }, { text: 'Escucha esta nota de voz y responde como Orejas.' }]; resumen = 'Nota de voz';
+    } else if (m.photo) {
+      fotoId = m.photo.at(-1).file_id;
+      const b64 = await tgGetFileB64(fotoId);
+      partes = [{ inlineData: { data: b64, mimeType: 'image/jpeg' } }, { text: m.caption || 'Mira esta foto, descríbela como Orejas.' }]; resumen = 'Foto: ' + (m.caption || '');
+    } else return;
+    const resp = await preguntarGemini('tg_' + chatId, partes, resumen, chatId, fotoId);
+    const esVoz = Boolean(m.voice || m.audio) || (m.text || '').toLowerCase().includes('audio') || (m.text || '').toLowerCase().includes('voz');
+    if (esVoz) { if (!await enviarVoz(chatId, resp)) await tgSend(chatId, resp); }
+    else await tgSend(chatId, resp);
+  } catch (e) { console.error(e); }
 });
 
 app.get('/webhook', (req, res) => {
-  const mode = req.query['hub.mode'];
-  const token = req.query['hub.verify_token'];
-  const challenge = req.query['hub.challenge'];
-  if (mode === 'subscribe' && token === VERIFY_TOKEN) {
-    res.status(200).send(challenge);
-  } else {
-    res.sendStatus(403);
-  }
+  if (req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === VERIFY_TOKEN) res.status(200).send(req.query['hub.challenge']);
+  else res.sendStatus(403);
 });
-
 app.post('/webhook', async (req, res) => {
   res.sendStatus(200);
   try {
-    const entry = req.body.entry?.at(0);
-    const changes = entry?.changes?.at(0);
-    const value = changes?.value;
-    const message = value?.messages?.at(0);
-    if (!message || message.type !== 'text') return;
-
-    const from = message.from;
-    const texto = message.text.body;
-    const respuestaIA = await preguntarGemini('wa_' + from, [{ text: texto }], texto);
-
-    const metaHost = ['graph', 'facebook', 'com'].join('.');
-    const urlMeta = 'https://' + metaHost + '/v21.0/' + PHONE_NUMBER_ID + '/messages';
-
-    await fetch(urlMeta, {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer ' + WHATSAPP_TOKEN,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        messaging_product: 'whatsapp',
-        to: from,
-        text: { body: respuestaIA }
-      })
-    });
-  } catch (error) {
-    console.error('Error en WhatsApp:', error);
-  }
+    const msg = req.body.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
+    if (!msg || msg.type !== 'text') return;
+    const resp = await preguntarGemini('wa_' + msg.from, [{ text: msg.text.body }], msg.text.body);
+    await fetch(`https://graph.facebook.com/v21.0/${PHONE_NUMBER_ID}/messages`, { method: 'POST', headers: { 'Authorization': 'Bearer ' + WHATSAPP_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', to: msg.from, text: { body: resp } }) });
+  } catch (e) { console.error(e); }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log('Servidor escuchando en puerto ' + PORT);
-});
+app.listen(process.env.PORT || 3000, () => console.log('Orejas COMPLETO ON'));
