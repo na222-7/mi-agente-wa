@@ -49,7 +49,7 @@ async function preguntarAI(chatId, textoUsuario) {
     return respuesta;
   } catch (e) {
     console.log(e);
-    return "Verga chamo, se me fue el internet del cerebro, repiteme.";
+    return "Gafo disulpa se me fue el internet del cerebro 🧠 pana, repiteme por favor ";
   }
 }
 
