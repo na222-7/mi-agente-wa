@@ -91,26 +91,58 @@ function limpiarUrl(rawUrl) {
   }
 }
 
-function extraerUrlTikTok(texto) {
-  const match = texto.match(/https?:\/\/(?:www\.|vm\.|vt\.)?tiktok\.com\/[^\s]+/i);
+function extraerCualquierUrlMedia(texto) {
+  const match = texto.match(/https?:\/\/[^\s]+/i);
   return match ? limpiarUrl(match[0]) : null;
 }
 
-function extraerUrlInstagram(texto) {
-  const match = texto.match(/https?:\/\/(?:www\.)?(?:instagram\.com|instagr\.am)\/[^\s]+/i);
-  return match ? limpiarUrl(match[0]) : null;
+function quiereModoMp3(texto) {
+  return /(?:^|\s)(?:mp3|audio|musica|música)(?:\s|$)/i.test(texto);
 }
 
-function extraerUrlFacebook(texto) {
-  const match = texto.match(/https?:\/\/(?:www\.|m\.|web\.)?(?:facebook\.com|fb\.watch)\/[^\s]+/i);
-  return match ? limpiarUrl(match[0]) : null;
+function detectarEtiquetaRed(url) {
+  const u = url.toLowerCase();
+  if (u.includes('tiktok.com')) return 'TikTok';
+  if (u.includes('instagram.com') || u.includes('instagr.am')) return 'Instagram';
+  if (u.includes('facebook.com') || u.includes('fb.watch')) return 'Facebook';
+  if (u.includes('youtube.com') || u.includes('youtu.be')) return 'YouTube';
+  return 'Enlace';
 }
 
-function extraerUrlYouTube(texto) {
-  const match = texto.match(
-    /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?[^\s]+|shorts\/[^\s]+|live\/[^\s]+|embed\/[^\s]+)|youtu\.be\/[^\s]+)/i
-  );
-  return match ? limpiarUrl(match[0]) : null;
+function normalizarUrlMedia(raw) {
+  return raw.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+}
+
+function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
+  if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
+  visitados.add(obj);
+
+  const clavesAudio = ['mp3', 'audio_url', 'audio', 'sound', 'music', 'download_url', 'url'];
+  for (const clave of clavesAudio) {
+    const val = obj[clave];
+    if (
+      typeof val === 'string' &&
+      /^https?:\/\//i.test(val) &&
+      (val.includes('.mp3') || val.includes('.m4a') || val.includes('audio') || clave === 'mp3' || clave === 'audio_url' || clave === 'audio')
+    ) {
+      return normalizarUrlMedia(val);
+    }
+  }
+
+  for (const val of Object.values(obj)) {
+    if (
+      typeof val === 'string' &&
+      /^https?:\/\//i.test(val) &&
+      (val.includes('.mp3') || val.includes('.m4a') || val.includes('audio'))
+    ) {
+      return normalizarUrlMedia(val);
+    }
+    if (val && typeof val === 'object') {
+      const encontrada = buscarUrlAudioEnObjeto(val, visitados);
+      if (encontrada) return encontrada;
+    }
+  }
+  return null;
 }
 
 function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
@@ -121,13 +153,13 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   for (const clave of clavesPrioritarias) {
     const val = obj[clave];
     if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
-      return val.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+      return normalizarUrlMedia(val);
     }
   }
 
   for (const val of Object.values(obj)) {
     if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
-      return val.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+      return normalizarUrlMedia(val);
     }
     if (val && typeof val === 'object') {
       const encontrada = buscarUrlVideoEnObjeto(val, visitados);
@@ -156,74 +188,124 @@ async function resolverVideoTikTok(urlTikTok) {
     throw new Error(data?.msg || 'No se pudo obtener el enlace directo del video de TikTok');
   }
   return {
-    videoUrl,
+    mediaUrl: videoUrl,
+    tipo: 'video',
     titulo: data?.data?.title || 'Video de TikTok'
   };
 }
 
-async function resolverConRapidApi(urlMedia, etiquetaRed) {
+async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
   if (!RAPIDAPI_KEY || !RAPIDAPI_HOST) {
     throw new Error('Falta configurar RAPIDAPI_KEY o RAPIDAPI_HOST en Render');
   }
 
-  const rutasCandidatas = [
-    `https://${RAPIDAPI_HOST}/v1/social/autolink`
-  ];
+  const endpoint = `https://${RAPIDAPI_HOST}/v1/social/autolink`;
+  const timeoutMs = etiquetaRed === 'YouTube' ? 12000 : 30000;
 
-  const fallos = [];
-
-  for (const endpoint of rutasCandidatas) {
-    try {
-      const res = await fetchConTimeout(
-        endpoint,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-rapidapi-key': RAPIDAPI_KEY,
-            'x-rapidapi-host': RAPIDAPI_HOST
-          },
-          body: JSON.stringify({ url: urlMedia })
+  try {
+    const res = await fetchConTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-rapidapi-key': RAPIDAPI_KEY,
+          'x-rapidapi-host': RAPIDAPI_HOST
         },
-        30000
-      );
+        body: JSON.stringify({ url: urlMedia })
+      },
+      timeoutMs
+    );
 
-      if (!res.ok) {
-        fallos.push(`${new URL(endpoint).pathname} -> HTTP ${res.status}`);
-        continue;
-      }
-
-      const rawText = await res.text();
-      let data = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
-      }
-
-      const encontrada = buscarUrlVideoEnObjeto(data);
-      if (encontrada) {
-        return {
-          videoUrl: encontrada,
-          titulo: data?.title || `Video de ${etiquetaRed}`
-        };
-      }
-
-      const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
-      if (matchMp4?.[0]) {
-        return {
-          videoUrl: matchMp4[0].replace(/\\u0026/g, '&').replace(/\\\//g, '/'),
-          titulo: `Video de ${etiquetaRed}`
-        };
-      }
-
-      fallos.push(`${new URL(endpoint).pathname} -> sin enlace de video en respuesta`);
-    } catch (err) {
-      fallos.push(err?.message || String(err));
+    if (!res.ok) {
+      throw new Error(`/v1/social/autolink -> HTTP ${res.status}`);
     }
-  }
 
-  throw new Error(`RapidAPI (${etiquetaRed}) no devolvió video (${fallos.join(' | ')})`);
+    const rawText = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = null;
+    }
+
+    if (modoMp3) {
+      const audioEncontrado = buscarUrlAudioEnObjeto(data);
+      if (audioEncontrado) {
+        return {
+          mediaUrl: audioEncontrado,
+          tipo: 'audio',
+          titulo: data?.title || `Audio MP3 de ${etiquetaRed}`
+        };
+      }
+
+      const matchAudioRegex = rawText.match(/https?:\/\/[^"'\\\s<>]+(?:\.mp3|\.m4a|audio)[^"'\\\s<>]*/i);
+      if (matchAudioRegex?.[0]) {
+        return {
+          mediaUrl: normalizarUrlMedia(matchAudioRegex[0]),
+          tipo: 'audio',
+          titulo: `Audio MP3 de ${etiquetaRed}`
+        };
+      }
+
+      const videoRespaldo = buscarUrlVideoEnObjeto(data);
+      if (videoRespaldo) {
+        return {
+          mediaUrl: videoRespaldo,
+          tipo: 'video',
+          titulo: data?.title || `Video de ${etiquetaRed} (sin pista MP3 directa)`
+        };
+      }
+
+      throw new Error('/v1/social/autolink -> no devolvió enlace de MP3/audio');
+    }
+
+    const encontrada = buscarUrlVideoEnObjeto(data);
+    if (encontrada) {
+      return {
+        mediaUrl: encontrada,
+        tipo: 'video',
+        titulo: data?.title || `Video de ${etiquetaRed}`
+      };
+    }
+
+    const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
+    if (matchMp4?.[0]) {
+      return {
+        mediaUrl: normalizarUrlMedia(matchMp4[0]),
+        tipo: 'video',
+        titulo: `Video de ${etiquetaRed}`
+      };
+    }
+
+    throw new Error('/v1/social/autolink -> sin enlace de video en respuesta');
+  } catch (err) {
+    if (etiquetaRed === 'YouTube') {
+      throw new Error(
+        `YouTube se puso pesado con este endpoint (${err?.message || err}). Para YouTube conviene una API dedicada o probar otro enlace.`
+      );
+    }
+    throw new Error(`RapidAPI (${etiquetaRed}) no devolvió archivo (${err?.message || err})`);
+  }
+}
+
+async function enviarAudioTelegram(chatId, audioUrl, caption) {
+  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendAudio`;
+  const res = await fetchConTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        audio: audioUrl,
+        title: caption.slice(0, 120),
+        caption: caption.slice(0, 1000)
+      })
+    },
+    20000
+  );
+  return res.json();
 }
 
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
@@ -241,35 +323,52 @@ async function enviarVideoTelegram(chatId, videoUrl, caption) {
     },
     20000
   );
-  const data = await res.json();
-  return data;
+  return res.json();
 }
 
-async function procesarSolicitudVideo(chatId, textoOriginal, red, resolverFn, mensajeEspera) {
+async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resolverFn, mensajeEspera) {
   await enviarMensajeTelegram(chatId, mensajeEspera);
   try {
-    const { videoUrl, titulo } = await resolverFn();
-    const envio = await enviarVideoTelegram(
+    const { mediaUrl, tipo, titulo } = await resolverFn();
+
+    if (tipo === 'audio') {
+      const envioAudio = await enviarAudioTelegram(chatId, mediaUrl, `Aquí tienes tu MP3, mijo: ${titulo}`);
+      if (envioAudio.ok) {
+        guardarTurno(chatId, 'usuario', textoOriginal);
+        guardarTurno(chatId, 'orejas', `Te mandé el MP3 de ${red}: ${titulo}`);
+        return;
+      }
+      console.error(`Telegram rechazó sendAudio directo (${red}):`, envioAudio);
+      const fallbackAudio = `Ey vos, conseguí el audio de ${red} pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${mediaUrl}`;
+      await enviarMensajeTelegram(chatId, fallbackAudio);
+      guardarTurno(chatId, 'usuario', textoOriginal);
+      guardarTurno(chatId, 'orejas', fallbackAudio);
+      return;
+    }
+
+    const envioVideo = await enviarVideoTelegram(
       chatId,
-      videoUrl,
-      `Aquí tienes, mijo: ${titulo}`
+      mediaUrl,
+      modoMp3
+        ? `Ey vos, no salió MP3 directo pero te traigo el video: ${titulo}`
+        : `Aquí tienes, mijo: ${titulo}`
     );
 
-    if (envio.ok) {
+    if (envioVideo.ok) {
       guardarTurno(chatId, 'usuario', textoOriginal);
       guardarTurno(chatId, 'orejas', `Te mandé el video de ${red}: ${titulo}`);
       return;
     }
 
-    console.error(`Telegram rechazó sendVideo directo (${red}):`, envio);
-    const fallbackMsg = `Ey vos, conseguí el video de ${red} pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${videoUrl}`;
+    console.error(`Telegram rechazó sendVideo directo (${red}):`, envioVideo);
+    const fallbackMsg = `Ey vos, conseguí el archivo de ${red} pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${mediaUrl}`;
     await enviarMensajeTelegram(chatId, fallbackMsg);
     guardarTurno(chatId, 'usuario', textoOriginal);
     guardarTurno(chatId, 'orejas', fallbackMsg);
-  } catch (videoErr) {
-    console.error(`Error descargando/resolviendo ${red}:`, videoErr);
-    const avisoVideo = `Ey vos, intenté bajar ese video de ${red} pero me salió este perol: ${videoErr?.message || videoErr}`;
-    await enviarMensajeTelegram(chatId, avisoVideo);
+  } catch (mediaErr) {
+    console.error(`Error descargando/resolviendo ${red}:`, mediaErr);
+    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió este perol: ${mediaErr?.message || mediaErr}`;
+    await enviarMensajeTelegram(chatId, avisoMedia);
   }
 }
 
@@ -287,50 +386,38 @@ app.post('/telegram', async (req, res) => {
   try {
     if (!chatId || !texto) return;
 
-    const urlTikTok = extraerUrlTikTok(texto);
-    if (urlTikTok) {
-      await procesarSolicitudVideo(
-        chatId,
-        texto,
-        'TikTok',
-        () => resolverVideoTikTok(urlTikTok),
-        'Ey vos, agárrame ese trompo en la uña, voy a cazar ese TikTok...'
-      );
-      return;
-    }
+    const urlDetectada = extraerCualquierUrlMedia(texto);
+    if (urlDetectada) {
+      const red = detectarEtiquetaRed(urlDetectada);
+      const modoMp3 = quiereModoMp3(texto);
 
-    const urlInstagram = extraerUrlInstagram(texto);
-    if (urlInstagram) {
-      await procesarSolicitudVideo(
-        chatId,
-        texto,
-        'Instagram',
-        () => resolverConRapidApi(urlInstagram, 'Instagram'),
-        'Ey vos, déjame pegar el oído en Instagram con RapidAPI a ver si suelto ese reel o video...'
-      );
-      return;
-    }
+      if (red === 'TikTok' && !modoMp3) {
+        await procesarSolicitudMedia(
+          chatId,
+          texto,
+          'TikTok',
+          false,
+          () => resolverVideoTikTok(urlDetectada),
+          'Ey vos, agárrame ese trompo en la uña, voy a cazar ese TikTok...'
+        );
+        return;
+      }
 
-    const urlFacebook = extraerUrlFacebook(texto);
-    if (urlFacebook) {
-      await procesarSolicitudVideo(
-        chatId,
-        texto,
-        'Facebook',
-        () => resolverConRapidApi(urlFacebook, 'Facebook'),
-        'Ey vos, voy a revisar ese enlace de Facebook con RapidAPI...'
-      );
-      return;
-    }
+      const mensajeEspera = modoMp3
+        ? `Ey vos, déjame afinar el oído en ${red} a ver si sacamos ese MP3...`
+        : red === 'Instagram'
+          ? 'Ey vos, déjame pegar el oído en Instagram con RapidAPI a ver si suelto ese reel o video...'
+          : red === 'Facebook'
+            ? 'Ey vos, voy a revisar ese enlace de Facebook con RapidAPI...'
+            : 'Ey vos, déjame afinar el oído en YouTube con RapidAPI a ver si traigo ese video...';
 
-    const urlYouTube = extraerUrlYouTube(texto);
-    if (urlYouTube) {
-      await procesarSolicitudVideo(
+      await procesarSolicitudMedia(
         chatId,
         texto,
-        'YouTube',
-        () => resolverConRapidApi(urlYouTube, 'YouTube'),
-        'Ey vos, déjame afinar el oído en YouTube con RapidAPI a ver si traigo ese video...'
+        red,
+        modoMp3,
+        () => resolverConRapidApi(urlDetectada, red, modoMp3),
+        mensajeEspera
       );
       return;
     }
