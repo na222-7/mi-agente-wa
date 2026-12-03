@@ -54,6 +54,25 @@ function formatearHistorial(chatId) {
     .join('\n');
 }
 
+function formatearErrorEnJerga(err) {
+  const detalleCrudo =
+    err?.message ||
+    (typeof err === 'string' ? err : JSON.stringify(err || {}));
+  const codigo = err?.status || err?.code || '';
+  const textoMinuscula = String(detalleCrudo).toLowerCase();
+
+  if (
+    codigo === 429 ||
+    textoMinuscula.includes('429') ||
+    textoMinuscula.includes('resource_exhausted') ||
+    textoMinuscula.includes('quota')
+  ) {
+    return `Ey vos, se me trancó el rancho por culpa de la cuota de Gemini (429 / RESOURCE_EXHAUSTED). El log cantó esto: ${detalleCrudo}`;
+  }
+
+  return `Ey vos, me pegó un fallo técnico y no me quiero quedar callado. El error exacto en el log es${codigo ? ` [${codigo}]` : ''}: ${detalleCrudo}`;
+}
+
 async function enviarMensajeTelegram(chatId, texto) {
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
   const res = await fetch(url, {
@@ -75,12 +94,12 @@ app.post('/telegram', async (req, res) => {
   console.log('Webhook /telegram recibido:', JSON.stringify(req.body));
   res.sendStatus(200);
 
-  try {
-    const msg = req.body?.message;
-    if (!msg?.chat?.id || !msg?.text) return;
+  const chatId = req.body?.message?.chat?.id;
+  const texto = req.body?.message?.text?.trim();
 
-    const chatId = msg.chat.id;
-    const texto = msg.text.trim();
+  try {
+    if (!chatId || !texto) return;
+
     const fechaHoy = obtenerFechaHoy();
     const historialTexto = formatearHistorial(chatId);
 
@@ -108,10 +127,18 @@ app.post('/telegram', async (req, res) => {
     await enviarMensajeTelegram(chatId, textoRespuesta);
   } catch (err) {
     console.error('Error procesando mensaje de Telegram:', err);
+    if (chatId) {
+      try {
+        const avisoError = formatearErrorEnJerga(err).slice(0, 3800);
+        await enviarMensajeTelegram(chatId, avisoError);
+      } catch (envioErr) {
+        console.error('Tampoco se pudo mandar el aviso de error a Telegram:', envioErr);
+      }
+    }
   }
 });
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log('Servidor Orejas escuchando en el puerto ' + PORT);
+  console.log('Servidor Orejas 🐰 escuchando en el puerto ' + PORT);
 });
