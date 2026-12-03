@@ -123,7 +123,12 @@ function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
     if (
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
-      (val.includes('.mp3') || val.includes('.m4a') || val.includes('audio') || clave === 'mp3' || clave === 'audio_url' || clave === 'audio')
+      (val.includes('.mp3') ||
+        val.includes('.m4a') ||
+        val.includes('audio') ||
+        clave === 'mp3' ||
+        clave === 'audio_url' ||
+        clave === 'audio')
     ) {
       return normalizarUrlMedia(val);
     }
@@ -235,7 +240,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
         return {
           mediaUrl: audioEncontrado,
           tipo: 'audio',
-          titulo: data?.title || `Audio MP3 de ${etiquetaRed}`
+          titulo: data?.title || `Audio de ${etiquetaRed}`
         };
       }
 
@@ -244,7 +249,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
         return {
           mediaUrl: normalizarUrlMedia(matchAudioRegex[0]),
           tipo: 'audio',
-          titulo: `Audio MP3 de ${etiquetaRed}`
+          titulo: `Audio de ${etiquetaRed}`
         };
       }
 
@@ -253,11 +258,11 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
         return {
           mediaUrl: videoRespaldo,
           tipo: 'video',
-          titulo: data?.title || `Video de ${etiquetaRed} (sin pista MP3 directa)`
+          titulo: data?.title || `Video de ${etiquetaRed} (sin pista de audio directa)`
         };
       }
 
-      throw new Error('/v1/social/autolink -> no devolvió enlace de MP3/audio');
+      throw new Error('/v1/social/autolink -> no devolvió enlace de audio');
     }
 
     const encontrada = buscarUrlVideoEnObjeto(data);
@@ -289,22 +294,44 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
   }
 }
 
-async function enviarAudioTelegram(chatId, audioUrl, caption) {
-  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendAudio`;
-  const res = await fetchConTimeout(
-    url,
+async function enviarArchivoAudioTelegram(chatId, audioUrl, titulo) {
+  const descarga = await fetchConTimeout(
+    audioUrl,
     {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        audio: audioUrl,
-        title: caption.slice(0, 120),
-        caption: caption.slice(0, 1000)
-      })
+      headers: {
+        'User-Agent': 'Mozilla/5.0'
+      }
     },
-    20000
+    25000
   );
+
+  if (!descarga.ok) {
+    return { ok: false, description: `Error descargando audio (${descarga.status})` };
+  }
+
+  const contentType = descarga.headers.get('content-type') || 'audio/mp4';
+  const arrayBuffer = await descarga.arrayBuffer();
+  const maxBytes = 20 * 1024 * 1024;
+
+  if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > maxBytes) {
+    return { ok: false, description: 'Archivo de audio vacío o demasiado pesado para subir directo' };
+  }
+
+  const extension = contentType.includes('mpeg') || contentType.includes('mp3') ? 'mp3' : 'm4a';
+  const nombreLimpio = `${(titulo || 'audio_youtube').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 50)}.${extension}`;
+
+  const formData = new FormData();
+  formData.append('chat_id', String(chatId));
+  formData.append('title', titulo.slice(0, 120));
+  formData.append('caption', `Aquí tienes tu audio, mijo: ${titulo}`.slice(0, 1000));
+  formData.append(
+    'audio',
+    new Blob([arrayBuffer], { type: extension === 'mp3' ? 'audio/mpeg' : 'audio/mp4' }),
+    nombreLimpio
+  );
+
+  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendAudio`;
+  const res = await fetchConTimeout(url, { method: 'POST', body: formData }, 25000);
   return res.json();
 }
 
@@ -332,14 +359,19 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
     const { mediaUrl, tipo, titulo } = await resolverFn();
 
     if (tipo === 'audio') {
-      const envioAudio = await enviarAudioTelegram(chatId, mediaUrl, `Aquí tienes tu MP3, mijo: ${titulo}`);
-      if (envioAudio.ok) {
-        guardarTurno(chatId, 'usuario', textoOriginal);
-        guardarTurno(chatId, 'orejas', `Te mandé el MP3 de ${red}: ${titulo}`);
-        return;
+      try {
+        const envioAudio = await enviarArchivoAudioTelegram(chatId, mediaUrl, titulo);
+        if (envioAudio.ok) {
+          guardarTurno(chatId, 'usuario', textoOriginal);
+          guardarTurno(chatId, 'orejas', `Te mandé el audio de ${red}: ${titulo}`);
+          return;
+        }
+        console.error(`Telegram rechazó sendAudio subido (${red}):`, envioAudio);
+      } catch (errSubidaAudio) {
+        console.error(`Error subiendo audio directo a Telegram (${red}):`, errSubidaAudio);
       }
-      console.error(`Telegram rechazó sendAudio directo (${red}):`, envioAudio);
-      const fallbackAudio = `Ey vos, conseguí el audio de ${red} pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${mediaUrl}`;
+
+      const fallbackAudio = `Ey vos, conseguí el audio de ${red} pero no pude adjuntarlo directo al chat. Dale aquí: ${mediaUrl}`;
       await enviarMensajeTelegram(chatId, fallbackAudio);
       guardarTurno(chatId, 'usuario', textoOriginal);
       guardarTurno(chatId, 'orejas', fallbackAudio);
@@ -350,7 +382,7 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
       chatId,
       mediaUrl,
       modoMp3
-        ? `Ey vos, no salió MP3 directo pero te traigo el video: ${titulo}`
+        ? `Ey vos, no salió audio directo pero te traigo el video: ${titulo}`
         : `Aquí tienes, mijo: ${titulo}`
     );
 
@@ -404,7 +436,7 @@ app.post('/telegram', async (req, res) => {
       }
 
       const mensajeEspera = modoMp3
-        ? `Ey vos, déjame afinar el oído en ${red} a ver si sacamos ese MP3...`
+        ? `Ey vos, déjame afinar el oído en ${red} a ver si sacamos ese audio...`
         : red === 'Instagram'
           ? 'Ey vos, déjame pegar el oído en Instagram con RapidAPI a ver si suelto ese reel o video...'
           : red === 'Facebook'
