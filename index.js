@@ -167,24 +167,26 @@ async function resolverConRapidApi(urlMedia, etiquetaRed) {
   }
 
   const rutasCandidatas = [
-    `https://${RAPIDAPI_HOST}/v1/social/autolink`,
-    `https://${RAPIDAPI_HOST}/autolink`,
-    `https://${RAPIDAPI_HOST}/`
+    `https://${RAPIDAPI_HOST}/v1/social/autolink`
   ];
 
   const fallos = [];
 
   for (const endpoint of rutasCandidatas) {
     try {
-      const res = await fetchConTimeout(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-rapidapi-key': RAPIDAPI_KEY,
-          'x-rapidapi-host': RAPIDAPI_HOST
+      const res = await fetchConTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-rapidapi-key': RAPIDAPI_KEY,
+            'x-rapidapi-host': RAPIDAPI_HOST
+          },
+          body: JSON.stringify({ url: urlMedia })
         },
-        body: JSON.stringify({ url: urlMedia })
-      });
+        30000
+      );
 
       if (!res.ok) {
         fallos.push(`${new URL(endpoint).pathname} -> HTTP ${res.status}`);
