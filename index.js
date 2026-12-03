@@ -77,19 +77,31 @@ async function enviarMensajeTelegram(chatId, texto) {
   }
 }
 
+function limpiarUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.includes('instagram.com') || parsed.hostname.includes('instagr.am')) {
+      parsed.search = '';
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 function extraerUrlTikTok(texto) {
   const match = texto.match(/https?:\/\/(?:www\.|vm\.|vt\.)?tiktok\.com\/[^\s]+/i);
-  return match ? match[0] : null;
+  return match ? limpiarUrl(match[0]) : null;
 }
 
 function extraerUrlInstagram(texto) {
   const match = texto.match(/https?:\/\/(?:www\.)?(?:instagram\.com|instagr\.am)\/[^\s]+/i);
-  return match ? match[0] : null;
+  return match ? limpiarUrl(match[0]) : null;
 }
 
 function extraerUrlFacebook(texto) {
   const match = texto.match(/https?:\/\/(?:www\.|m\.|web\.)?(?:facebook\.com|fb\.watch)\/[^\s]+/i);
-  return match ? match[0] : null;
+  return match ? limpiarUrl(match[0]) : null;
 }
 
 function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
@@ -99,14 +111,14 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   const clavesPrioritarias = ['hd', 'sd', 'video_url', 'download_url', 'url', 'play', 'hdplay'];
   for (const clave of clavesPrioritarias) {
     const val = obj[clave];
-    if (typeof val === 'string' && /^https?:\/\//i.test(val) && val.includes('.mp4')) {
-      return val;
+    if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
+      return val.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
     }
   }
 
   for (const val of Object.values(obj)) {
     if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
-      return val;
+      return val.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
     }
     if (val && typeof val === 'object') {
       const encontrada = buscarUrlVideoEnObjeto(val, visitados);
@@ -116,9 +128,64 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   return null;
 }
 
+async function fetchConTimeout(url, options = {}, ms = 12000) {
+  return fetch(url, {
+    ...options,
+    signal: AbortSignal.timeout(ms)
+  });
+}
+
+async function resolverDesdeEndpoints(endpoints, etiquetaRed, tituloPorDefecto) {
+  const fallos = [];
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetchConTimeout(endpoint, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Accept: 'application/json, text/plain, */*'
+        }
+      });
+
+      if (!res.ok) {
+        fallos.push(`HTTP ${res.status}`);
+        continue;
+      }
+
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      const encontrada = buscarUrlVideoEnObjeto(data);
+      if (encontrada) {
+        return { videoUrl: encontrada, titulo: tituloPorDefecto };
+      }
+
+      const matchHtml = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
+      if (matchHtml?.[0]) {
+        return {
+          videoUrl: matchHtml[0].replace(/\\u0026/g, '&').replace(/\\\//g, '/'),
+          titulo: tituloPorDefecto
+        };
+      }
+
+      fallos.push('sin enlace .mp4 en respuesta');
+    } catch (err) {
+      fallos.push(err?.cause?.code || err?.message || String(err));
+    }
+  }
+
+  throw new Error(`No respondió ningún servicio de ${etiquetaRed} (${fallos.join(' | ')})`);
+}
+
 async function resolverVideoTikTok(urlTikTok) {
   const endpoint = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlTikTok)}&hd=1`;
-  const res = await fetch(endpoint);
+  const res = await fetchConTimeout(endpoint);
   if (!res.ok) {
     throw new Error(`Fallo consultando servicio de TikTok (HTTP ${res.status})`);
   }
@@ -136,102 +203,36 @@ async function resolverVideoTikTok(urlTikTok) {
 async function resolverVideoInstagram(urlInstagram) {
   const endpoints = [
     `https://api.saveig.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`,
-    `https://snapinsta.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`
+    `https://snapinsta.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`,
+    `https://ddinstagram.com/json?url=${encodeURIComponent(urlInstagram)}`
   ];
-
-  let ultimoError = 'No se pudo resolver el enlace de Instagram';
-  for (const endpoint of endpoints) {
-    try {
-      const res = await fetch(endpoint, {
-        headers: { 'User-Agent': 'Mozilla/5.0' }
-      });
-      if (!res.ok) {
-        ultimoError = `HTTP ${res.status} en servicio de Instagram`;
-        continue;
-      }
-      const rawText = await res.text();
-      let data = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
-      }
-
-      const encontrada = buscarUrlVideoEnObjeto(data);
-      if (encontrada) {
-        return { videoUrl: encontrada, titulo: 'Video de Instagram' };
-      }
-
-      const matchHtml = rawText.match(/https?:\/\/[^"'\\\s]+\.mp4[^"'\\\s]*/i);
-      if (matchHtml?.[0]) {
-        return {
-          videoUrl: matchHtml[0].replace(/\\u0026/g, '&'),
-          titulo: 'Video de Instagram'
-        };
-      }
-    } catch (err) {
-      ultimoError = err?.message || String(err);
-    }
-  }
-
-  throw new Error(ultimoError);
+  return resolverDesdeEndpoints(endpoints, 'Instagram', 'Video de Instagram');
 }
 
 async function resolverVideoFacebook(urlFacebook) {
   const endpoints = [
     `https://fdown.net/download.php?URL=${encodeURIComponent(urlFacebook)}`,
-    `https://snapsave.app/action.php?url=${encodeURIComponent(urlFacebook)}`
+    `https://snapsave.app/action.php?url=${encodeURIComponent(urlFacebook)}`,
+    `https://fbdown.io/api/ajaxSearch?p=home&q=${encodeURIComponent(urlFacebook)}&w=`
   ];
-
-  let ultimoError = 'No se pudo resolver el enlace de Facebook';
-  for (const endpoint of endpoints) {
-    try {
-      const res = await fetch(endpoint, {
-        headers: { 'User-Agent': 'Mozilla/5.0' }
-      });
-      if (!res.ok) {
-        ultimoError = `HTTP ${res.status} en servicio de Facebook`;
-        continue;
-      }
-      const rawText = await res.text();
-      let data = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
-      }
-
-      const encontrada = buscarUrlVideoEnObjeto(data);
-      if (encontrada) {
-        return { videoUrl: encontrada, titulo: 'Video de Facebook' };
-      }
-
-      const matchHtml = rawText.match(/https?:\/\/[^"'\\\s]+\.mp4[^"'\\\s]*/i);
-      if (matchHtml?.[0]) {
-        return {
-          videoUrl: matchHtml[0].replace(/\\u0026/g, '&'),
-          titulo: 'Video de Facebook'
-        };
-      }
-    } catch (err) {
-      ultimoError = err?.message || String(err);
-    }
-  }
-
-  throw new Error(ultimoError);
+  return resolverDesdeEndpoints(endpoints, 'Facebook', 'Video de Facebook');
 }
 
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVideo`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      video: videoUrl,
-      caption: caption.slice(0, 1000)
-    })
-  });
+  const res = await fetchConTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        video: videoUrl,
+        caption: caption.slice(0, 1000)
+      })
+    },
+    20000
+  );
   const data = await res.json();
   return data;
 }
