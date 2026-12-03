@@ -121,13 +121,13 @@ async function enviarFotoTelegram(chatId, fileId, caption = '') {
 function limpiarEtiqueta(raw) {
   return String(raw || '')
     .toLowerCase()
-    .replace(/^(?:guardar?|guarda|archiva|foto\s+de|la\s+foto\s+de|m[aá]ndame\s+(?:la\s+)?foto\s+de|mu[eé]strame\s+(?:la\s+)?foto\s+de|p[aá]same\s+(?:la\s+)?foto\s+de|busca\s+(?:la\s+)?foto\s+de)\s*[:\-]?\s*/i, '')
+    .replace(/^(?:guardar?|guarda|archiva|foto\s+de|la\s+foto\s+de|m[aá]ndame\s+(?:la\s+|una\s+)?foto\s+de|mu[eé]strame\s+(?:la\s+|una\s+)?foto\s+de|p[aá]same\s+(?:la\s+|una\s+)?foto\s+de|busca\s+(?:la\s+|una\s+)?foto\s+de|dame\s+(?:la\s+|una\s+)?foto\s+de)\s*[:\-]?\s*/i, '')
     .trim();
 }
 
 function detectarPeticionFotoGuardada(texto) {
   const match = texto.match(
-    /^(?:m[aá]ndame|mu[eé]strame|p[aá]same|busca|trae)\s+(?:la\s+)?foto\s+(?:de|del)\s+(.+)$/i
+    /^(?:dame|m[aá]ndame|mu[eé]strame|p[aá]same|busca|trae)\s+(?:una\s+|la\s+|el\s+)?foto\s+(?:de|del|de\s+la|de\s+los|de\s+las)\s+(.+)$/i
   );
   if (!match?.[1]) return null;
   return limpiarEtiqueta(match[1]);
