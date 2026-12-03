@@ -6,6 +6,8 @@ app.use(express.json());
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
+const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
+const RAPIDAPI_HOST = process.env.RAPIDAPI_HOST;
 
 const historialPorChat = new Map();
 const MAX_MENSAJES_HISTORIAL = 16;
@@ -128,59 +130,11 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   return null;
 }
 
-async function fetchConTimeout(url, options = {}, ms = 12000) {
+async function fetchConTimeout(url, options = {}, ms = 15000) {
   return fetch(url, {
     ...options,
     signal: AbortSignal.timeout(ms)
   });
-}
-
-async function resolverDesdeEndpoints(endpoints, etiquetaRed, tituloPorDefecto) {
-  const fallos = [];
-
-  for (const endpoint of endpoints) {
-    try {
-      const res = await fetchConTimeout(endpoint, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-          Accept: 'application/json, text/plain, */*'
-        }
-      });
-
-      if (!res.ok) {
-        fallos.push(`HTTP ${res.status}`);
-        continue;
-      }
-
-      const rawText = await res.text();
-      let data = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
-      }
-
-      const encontrada = buscarUrlVideoEnObjeto(data);
-      if (encontrada) {
-        return { videoUrl: encontrada, titulo: tituloPorDefecto };
-      }
-
-      const matchHtml = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
-      if (matchHtml?.[0]) {
-        return {
-          videoUrl: matchHtml[0].replace(/\\u0026/g, '&').replace(/\\\//g, '/'),
-          titulo: tituloPorDefecto
-        };
-      }
-
-      fallos.push('sin enlace .mp4 en respuesta');
-    } catch (err) {
-      fallos.push(err?.cause?.code || err?.message || String(err));
-    }
-  }
-
-  throw new Error(`No respondió ningún servicio de ${etiquetaRed} (${fallos.join(' | ')})`);
 }
 
 async function resolverVideoTikTok(urlTikTok) {
@@ -200,22 +154,67 @@ async function resolverVideoTikTok(urlTikTok) {
   };
 }
 
-async function resolverVideoInstagram(urlInstagram) {
-  const endpoints = [
-    `https://api.saveig.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`,
-    `https://snapinsta.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`,
-    `https://ddinstagram.com/json?url=${encodeURIComponent(urlInstagram)}`
-  ];
-  return resolverDesdeEndpoints(endpoints, 'Instagram', 'Video de Instagram');
-}
+async function resolverConRapidApi(urlMedia, etiquetaRed) {
+  if (!RAPIDAPI_KEY || !RAPIDAPI_HOST) {
+    throw new Error('Falta configurar RAPIDAPI_KEY o RAPIDAPI_HOST en Render');
+  }
 
-async function resolverVideoFacebook(urlFacebook) {
-  const endpoints = [
-    `https://fdown.net/download.php?URL=${encodeURIComponent(urlFacebook)}`,
-    `https://snapsave.app/action.php?url=${encodeURIComponent(urlFacebook)}`,
-    `https://fbdown.io/api/ajaxSearch?p=home&q=${encodeURIComponent(urlFacebook)}&w=`
+  const rutasCandidatas = [
+    `https://${RAPIDAPI_HOST}/v1/social/autolink`,
+    `https://${RAPIDAPI_HOST}/autolink`,
+    `https://${RAPIDAPI_HOST}/`
   ];
-  return resolverDesdeEndpoints(endpoints, 'Facebook', 'Video de Facebook');
+
+  const fallos = [];
+
+  for (const endpoint of rutasCandidatas) {
+    try {
+      const res = await fetchConTimeout(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-rapidapi-key': RAPIDAPI_KEY,
+          'x-rapidapi-host': RAPIDAPI_HOST
+        },
+        body: JSON.stringify({ url: urlMedia })
+      });
+
+      if (!res.ok) {
+        fallos.push(`${new URL(endpoint).pathname} -> HTTP ${res.status}`);
+        continue;
+      }
+
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      const encontrada = buscarUrlVideoEnObjeto(data);
+      if (encontrada) {
+        return {
+          videoUrl: encontrada,
+          titulo: data?.title || `Video de ${etiquetaRed}`
+        };
+      }
+
+      const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
+      if (matchMp4?.[0]) {
+        return {
+          videoUrl: matchMp4[0].replace(/\\u0026/g, '&').replace(/\\\//g, '/'),
+          titulo: `Video de ${etiquetaRed}`
+        };
+      }
+
+      fallos.push(`${new URL(endpoint).pathname} -> sin enlace de video en respuesta`);
+    } catch (err) {
+      fallos.push(err?.message || String(err));
+    }
+  }
+
+  throw new Error(`RapidAPI (${etiquetaRed}) no devolvió video (${fallos.join(' | ')})`);
 }
 
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
@@ -297,8 +296,8 @@ app.post('/telegram', async (req, res) => {
         chatId,
         texto,
         'Instagram',
-        () => resolverVideoInstagram(urlInstagram),
-        'Ey vos, déjame pegar el oído en Instagram a ver si suelto ese reel o video...'
+        () => resolverConRapidApi(urlInstagram, 'Instagram'),
+        'Ey vos, déjame pegar el oído en Instagram con RapidAPI a ver si suelto ese reel o video...'
       );
       return;
     }
@@ -309,8 +308,8 @@ app.post('/telegram', async (req, res) => {
         chatId,
         texto,
         'Facebook',
-        () => resolverVideoFacebook(urlFacebook),
-        'Ey vos, voy a revisar ese enlace de Facebook con calma...'
+        () => resolverConRapidApi(urlFacebook, 'Facebook'),
+        'Ey vos, voy a revisar ese enlace de Facebook con RapidAPI...'
       );
       return;
     }
