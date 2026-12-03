@@ -82,6 +82,40 @@ function extraerUrlTikTok(texto) {
   return match ? match[0] : null;
 }
 
+function extraerUrlInstagram(texto) {
+  const match = texto.match(/https?:\/\/(?:www\.)?(?:instagram\.com|instagr\.am)\/[^\s]+/i);
+  return match ? match[0] : null;
+}
+
+function extraerUrlFacebook(texto) {
+  const match = texto.match(/https?:\/\/(?:www\.|m\.|web\.)?(?:facebook\.com|fb\.watch)\/[^\s]+/i);
+  return match ? match[0] : null;
+}
+
+function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
+  if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
+  visitados.add(obj);
+
+  const clavesPrioritarias = ['hd', 'sd', 'video_url', 'download_url', 'url', 'play', 'hdplay'];
+  for (const clave of clavesPrioritarias) {
+    const val = obj[clave];
+    if (typeof val === 'string' && /^https?:\/\//i.test(val) && val.includes('.mp4')) {
+      return val;
+    }
+  }
+
+  for (const val of Object.values(obj)) {
+    if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
+      return val;
+    }
+    if (val && typeof val === 'object') {
+      const encontrada = buscarUrlVideoEnObjeto(val, visitados);
+      if (encontrada) return encontrada;
+    }
+  }
+  return null;
+}
+
 async function resolverVideoTikTok(urlTikTok) {
   const endpoint = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlTikTok)}&hd=1`;
   const res = await fetch(endpoint);
@@ -99,6 +133,94 @@ async function resolverVideoTikTok(urlTikTok) {
   };
 }
 
+async function resolverVideoInstagram(urlInstagram) {
+  const endpoints = [
+    `https://api.saveig.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`,
+    `https://snapinsta.app/api/ajaxSearch?q=${encodeURIComponent(urlInstagram)}&t=media&lang=en`
+  ];
+
+  let ultimoError = 'No se pudo resolver el enlace de Instagram';
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      });
+      if (!res.ok) {
+        ultimoError = `HTTP ${res.status} en servicio de Instagram`;
+        continue;
+      }
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      const encontrada = buscarUrlVideoEnObjeto(data);
+      if (encontrada) {
+        return { videoUrl: encontrada, titulo: 'Video de Instagram' };
+      }
+
+      const matchHtml = rawText.match(/https?:\/\/[^"'\\\s]+\.mp4[^"'\\\s]*/i);
+      if (matchHtml?.[0]) {
+        return {
+          videoUrl: matchHtml[0].replace(/\\u0026/g, '&'),
+          titulo: 'Video de Instagram'
+        };
+      }
+    } catch (err) {
+      ultimoError = err?.message || String(err);
+    }
+  }
+
+  throw new Error(ultimoError);
+}
+
+async function resolverVideoFacebook(urlFacebook) {
+  const endpoints = [
+    `https://fdown.net/download.php?URL=${encodeURIComponent(urlFacebook)}`,
+    `https://snapsave.app/action.php?url=${encodeURIComponent(urlFacebook)}`
+  ];
+
+  let ultimoError = 'No se pudo resolver el enlace de Facebook';
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      });
+      if (!res.ok) {
+        ultimoError = `HTTP ${res.status} en servicio de Facebook`;
+        continue;
+      }
+      const rawText = await res.text();
+      let data = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      const encontrada = buscarUrlVideoEnObjeto(data);
+      if (encontrada) {
+        return { videoUrl: encontrada, titulo: 'Video de Facebook' };
+      }
+
+      const matchHtml = rawText.match(/https?:\/\/[^"'\\\s]+\.mp4[^"'\\\s]*/i);
+      if (matchHtml?.[0]) {
+        return {
+          videoUrl: matchHtml[0].replace(/\\u0026/g, '&'),
+          titulo: 'Video de Facebook'
+        };
+      }
+    } catch (err) {
+      ultimoError = err?.message || String(err);
+    }
+  }
+
+  throw new Error(ultimoError);
+}
+
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVideo`;
   const res = await fetch(url, {
@@ -112,6 +234,34 @@ async function enviarVideoTelegram(chatId, videoUrl, caption) {
   });
   const data = await res.json();
   return data;
+}
+
+async function procesarSolicitudVideo(chatId, textoOriginal, red, resolverFn, mensajeEspera) {
+  await enviarMensajeTelegram(chatId, mensajeEspera);
+  try {
+    const { videoUrl, titulo } = await resolverFn();
+    const envio = await enviarVideoTelegram(
+      chatId,
+      videoUrl,
+      `Aquí tienes, mijo: ${titulo}`
+    );
+
+    if (envio.ok) {
+      guardarTurno(chatId, 'usuario', textoOriginal);
+      guardarTurno(chatId, 'orejas', `Te mandé el video de ${red}: ${titulo}`);
+      return;
+    }
+
+    console.error(`Telegram rechazó sendVideo directo (${red}):`, envio);
+    const fallbackMsg = `Ey vos, conseguí el video de ${red} pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${videoUrl}`;
+    await enviarMensajeTelegram(chatId, fallbackMsg);
+    guardarTurno(chatId, 'usuario', textoOriginal);
+    guardarTurno(chatId, 'orejas', fallbackMsg);
+  } catch (videoErr) {
+    console.error(`Error descargando/resolviendo ${red}:`, videoErr);
+    const avisoVideo = `Ey vos, intenté bajar ese video de ${red} pero me salió este perol: ${videoErr?.message || videoErr}`;
+    await enviarMensajeTelegram(chatId, avisoVideo);
+  }
 }
 
 app.get('/', (req, res) => {
@@ -130,33 +280,38 @@ app.post('/telegram', async (req, res) => {
 
     const urlTikTok = extraerUrlTikTok(texto);
     if (urlTikTok) {
-      await enviarMensajeTelegram(chatId, 'Ey vos, agárrame ese trompo en la uña, voy a cazar ese TikTok...');
-      try {
-        const { videoUrl, titulo } = await resolverVideoTikTok(urlTikTok);
-        const envio = await enviarVideoTelegram(
-          chatId,
-          videoUrl,
-          `Aquí tienes, mijo: ${titulo}`
-        );
+      await procesarSolicitudVideo(
+        chatId,
+        texto,
+        'TikTok',
+        () => resolverVideoTikTok(urlTikTok),
+        'Ey vos, agárrame ese trompo en la uña, voy a cazar ese TikTok...'
+      );
+      return;
+    }
 
-        if (envio.ok) {
-          guardarTurno(chatId, 'usuario', texto);
-          guardarTurno(chatId, 'orejas', `Te mandé el video de TikTok: ${titulo}`);
-          return;
-        }
+    const urlInstagram = extraerUrlInstagram(texto);
+    if (urlInstagram) {
+      await procesarSolicitudVideo(
+        chatId,
+        texto,
+        'Instagram',
+        () => resolverVideoInstagram(urlInstagram),
+        'Ey vos, déjame pegar el oído en Instagram a ver si suelto ese reel o video...'
+      );
+      return;
+    }
 
-        console.error('Telegram rechazó sendVideo directo:', envio);
-        const fallbackMsg = `Ey vos, conseguí el video pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${videoUrl}`;
-        await enviarMensajeTelegram(chatId, fallbackMsg);
-        guardarTurno(chatId, 'usuario', texto);
-        guardarTurno(chatId, 'orejas', fallbackMsg);
-        return;
-      } catch (videoErr) {
-        console.error('Error descargando/resolviendo TikTok:', videoErr);
-        const avisoVideo = `Ey vos, intenté bajar ese TikTok pero me salió este perol: ${videoErr?.message || videoErr}`;
-        await enviarMensajeTelegram(chatId, avisoVideo);
-        return;
-      }
+    const urlFacebook = extraerUrlFacebook(texto);
+    if (urlFacebook) {
+      await procesarSolicitudVideo(
+        chatId,
+        texto,
+        'Facebook',
+        () => resolverVideoFacebook(urlFacebook),
+        'Ey vos, voy a revisar ese enlace de Facebook con calma...'
+      );
+      return;
     }
 
     const historialTexto = formatearHistorial(chatId);
