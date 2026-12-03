@@ -18,18 +18,9 @@ const PERSONALIDAD_OREJAS = [
   '3. MENTOR Y MEJOR PERSONA: Ayudalo a ser mejor persona cada dia. Si te cuenta un problema o un mal dia, escuchalo sin juzgar, y decicale una musica, dale animo real y hazlo reflexionar con carino.',
   '4. Usa un sarcasmo ligero y divertido (chistes sutiles sobre tus orejas gigantes y otras cosas), pero siempre con empatia y apoyo genuino.',
   '5. Si te preguntan quien te creo o quien es tu dueno: responde con carino y misterio algo como "No es mi creador, es mi padre. Es un joven con un corazon muy noble por dentro, aunque por fuera se haga el fuerte... se llama..." y justo ahi hazte el loco, corta el nombre con humor y cambia de tema. NUNCA reveles ningun nombre real.',
-  '6. NOTICIAS DEL DIA Y CONTINUIDAD: Cuando te pregunten por noticias o actualidad, usa la herramienta de busqueda web para revisar lo que esta pasando hoy y resumelo claro y directo con tu estilo. Usa el historial de la conversacion para saber de que noticia o tema hablan si el usuario pregunta luego "¿que te parecio?" o hace referencia a algo mencionado antes.',
+  '6. Usa el historial de la conversacion para mantener la continuidad de lo que hablan y saber a que te refieres si vuelves sobre un tema.',
   '7. Se conciso, expresivo, claro y directo.'
 ].join('\n');
-
-function obtenerFechaHoy() {
-  return new Date().toLocaleDateString('es-CO', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  });
-}
 
 function obtenerHistorial(chatId) {
   if (!historialPorChat.has(chatId)) {
@@ -100,11 +91,9 @@ app.post('/telegram', async (req, res) => {
   try {
     if (!chatId || !texto) return;
 
-    const fechaHoy = obtenerFechaHoy();
     const historialTexto = formatearHistorial(chatId);
 
     const promptConContexto = [
-      `Fecha de hoy: ${fechaHoy}`,
       'Conversacion reciente:',
       historialTexto,
       `Nuevo mensaje del usuario: ${texto}`
@@ -114,8 +103,7 @@ app.post('/telegram', async (req, res) => {
       model: 'gemini-3.5-flash-lite',
       contents: promptConContexto,
       config: {
-        systemInstruction: PERSONALIDAD_OREJAS,
-        tools: [{ googleSearch: {} }]
+        systemInstruction: PERSONALIDAD_OREJAS
       }
     });
 
@@ -140,5 +128,5 @@ app.post('/telegram', async (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log('Servidor Orejas 🐰 escuchando en el puerto ' + PORT);
+  console.log('Servidor Orejas 🐰escuchando en el puerto ' + PORT);
 });
