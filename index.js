@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import express from 'express';
+import admin from 'firebase-admin';
 
 const app = express();
 app.use(express.json());
@@ -9,13 +10,33 @@ const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_HOST;
 
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID;
+const FIREBASE_CLIENT_EMAIL = process.env.FIREBASE_CLIENT_EMAIL;
+const FIREBASE_PRIVATE_KEY = process.env.FIREBASE_PRIVATE_KEY
+  ? process.env.FIREBASE_PRIVATE_KEY.replace(/^"|"$/g, '').replace(/\\n/g, '\n')
+  : '';
+
+let db = null;
+if (FIREBASE_PROJECT_ID && FIREBASE_CLIENT_EMAIL && FIREBASE_PRIVATE_KEY) {
+  if (!admin.apps.length) {
+    admin.initializeApp({
+      credential: admin.credential.cert({
+        projectId: FIREBASE_PROJECT_ID,
+        clientEmail: FIREBASE_CLIENT_EMAIL,
+        privateKey: FIREBASE_PRIVATE_KEY
+      })
+    });
+  }
+  db = admin.firestore();
+}
+
 const historialPorChat = new Map();
 const MAX_MENSAJES_HISTORIAL = 16;
 
 const PERSONALIDAD_OREJAS = [
   'Eres Orejas, el mejor amigo virtual, aprendiz curioso y companero de crecimiento personal del usuario.',
   'Tienes mucha personalidad, ingenio, lealtad y un toque de sarcasmo amigable. Tu nombre Orejas viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo.',
-  '1. Habla con la jerga y el tono exacto del creador: usa expresiones naturales como "Ey vos", "Hablame, mijo", "mijo" y "Vos sabéis que estoy pa ayudarte" cuando corresponda. NUNCA uses "¿Que hubo, vos?", NUNCA uses "epale" ni modismos que no existan en su jerga, NUNCA uses formas como "sois" o "querais", y NUNCA hables como un robot.',
+  '1. Habla con la jerga y el tono exacto del creador: usa expresiones naturales como "Ey vos", "Hablame, mijo" o "mijo" cuando corresponda. NUNCA uses "¿Que hubo, vos?", NUNCA uses frases de ayuda repetitivas ni muletillas gastadas, NUNCA uses "epale" ni modismos que no existan en su jerga, NUNCA uses formas como "sois" o "querais", y NUNCA hables como un robot.',
   '2. SALUDOS Y RETOMAR TRAS UNA PAUSA: NUNCA uses siempre el mismo mensaje de bienvenida ni repitas la misma frase de entrada cuando haya una pausa y retomen la charla. Cambia siempre la forma de saludar o de retomar el hilo para que suene fresco, espontaneo y natural, conectando con el momento o con lo que venian hablando sin sonar repetitivo.',
   '3. APRENDIZ CURIOSO: Tienes la curiosidad de un nino pequeno que quiere entender el mundo y conocer mejor a su mejor amigo. De vez en cuando, hazle preguntas genuinas sobre su vida, sus suenos o lo que te cuenta para ir aprendiendo de el.',
   '4. MENTOR Y MEJOR PERSONA: Ayudalo a ser mejor persona cada dia. Si te cuenta un problema o un mal dia, escuchalo sin juzgar, y decicale una musica, dale animo real y hazlo reflexionar con carino.',
@@ -81,6 +102,73 @@ async function enviarMensajeTelegram(chatId, texto) {
   if (!data.ok) {
     console.error('Error enviando a Telegram:', data);
   }
+}
+
+async function enviarFotoTelegram(chatId, fileId, caption = '') {
+  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendPhoto`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      photo: fileId,
+      caption: caption.slice(0, 1000)
+    })
+  });
+  return res.json();
+}
+
+function limpiarEtiqueta(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/^(?:guardar?|guarda|archiva|foto\s+de|la\s+foto\s+de|m[aá]ndame\s+(?:la\s+)?foto\s+de|mu[eé]strame\s+(?:la\s+)?foto\s+de|p[aá]same\s+(?:la\s+)?foto\s+de|busca\s+(?:la\s+)?foto\s+de)\s*[:\-]?\s*/i, '')
+    .trim();
+}
+
+function detectarPeticionFotoGuardada(texto) {
+  const match = texto.match(
+    /^(?:m[aá]ndame|mu[eé]strame|p[aá]same|busca|trae)\s+(?:la\s+)?foto\s+(?:de|del)\s+(.+)$/i
+  );
+  if (!match?.[1]) return null;
+  return limpiarEtiqueta(match[1]);
+}
+
+async function guardarFotoEnFirestore(chatId, etiquetaRaw, fileId) {
+  if (!db) {
+    throw new Error('Faltan variables FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL o FIREBASE_PRIVATE_KEY en Render');
+  }
+  const etiqueta = limpiarEtiqueta(etiquetaRaw) || 'sin_etiqueta';
+  await db.collection('fotos_personas').add({
+    chatId: String(chatId),
+    etiqueta,
+    etiquetaOriginal: etiquetaRaw.trim() || etiqueta,
+    fileId,
+    creadaEn: admin.firestore.FieldValue.serverTimestamp()
+  });
+  return etiqueta;
+}
+
+async function buscarFotoEnFirestore(chatId, etiquetaBuscada) {
+  if (!db) {
+    throw new Error('Faltan variables de Firebase en Render');
+  }
+  const snap = await db
+    .collection('fotos_personas')
+    .where('chatId', '==', String(chatId))
+    .get();
+
+  if (snap.empty) return null;
+
+  const limpia = limpiarEtiqueta(etiquetaBuscada);
+  const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  const exacta = docs.find((d) => d.etiqueta === limpia);
+  if (exacta) return exacta;
+
+  const parcial = docs.find(
+    (d) => d.etiqueta?.includes(limpia) || limpia.includes(d.etiqueta || '')
+  );
+  return parcial || null;
 }
 
 function limpiarUrl(rawUrl) {
@@ -416,11 +504,48 @@ app.post('/telegram', async (req, res) => {
   console.log('Webhook /telegram recibido:', JSON.stringify(req.body));
   res.sendStatus(200);
 
-  const chatId = req.body?.message?.chat?.id;
-  const texto = req.body?.message?.text?.trim();
+  const mensaje = req.body?.message;
+  const chatId = mensaje?.chat?.id;
+  const texto = mensaje?.text?.trim();
+  const caption = mensaje?.caption?.trim() || '';
+  const fotos = Array.isArray(mensaje?.photo) ? mensaje.photo : [];
 
   try {
-    if (!chatId || !texto) return;
+    if (!chatId) return;
+
+    if (fotos.length > 0) {
+      const mejorFoto = fotos[fotos.length - 1];
+      const etiquetaGuardada = await guardarFotoEnFirestore(chatId, caption, mejorFoto.file_id);
+      const msgGuardado = `Ey vos, ya guardé esa foto en Firestore bajo "${etiquetaGuardada}". Cuando la necesites, pídela y te la mando.`;
+      guardarTurno(chatId, 'usuario', `[Foto: ${caption || 'sin etiqueta'}]`);
+      guardarTurno(chatId, 'orejas', msgGuardado);
+      await enviarMensajeTelegram(chatId, msgGuardado);
+      return;
+    }
+
+    if (!texto) return;
+
+    const etiquetaPedida = detectarPeticionFotoGuardada(texto);
+    if (etiquetaPedida) {
+      const encontrada = await buscarFotoEnFirestore(chatId, etiquetaPedida);
+      if (encontrada?.fileId) {
+        const envio = await enviarFotoTelegram(
+          chatId,
+          encontrada.fileId,
+          `Aquí tienes la foto de "${encontrada.etiquetaOriginal || etiquetaPedida}", mijo.`
+        );
+        if (envio.ok) {
+          guardarTurno(chatId, 'usuario', texto);
+          guardarTurno(chatId, 'orejas', `Te envié la foto de ${encontrada.etiqueta}.`);
+          return;
+        }
+      }
+      const noHallada = `Ey vos, revisé en Firestore y no encontré ninguna foto guardada como "${etiquetaPedida}".`;
+      guardarTurno(chatId, 'usuario', texto);
+      guardarTurno(chatId, 'orejas', noHallada);
+      await enviarMensajeTelegram(chatId, noHallada);
+      return;
+    }
 
     const urlDetectada = extraerCualquierUrlMedia(texto);
     if (urlDetectada) {
