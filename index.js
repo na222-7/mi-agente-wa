@@ -36,7 +36,7 @@ app.post('/telegram', async (req, res) => {
     const texto = msg.text.trim();
 
     const respuestaAI = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: 'gemini-3.5-flash-lite' ,
       contents: texto,
       config: {
         systemInstruction:
