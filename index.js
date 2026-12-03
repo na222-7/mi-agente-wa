@@ -106,6 +106,13 @@ function extraerUrlFacebook(texto) {
   return match ? limpiarUrl(match[0]) : null;
 }
 
+function extraerUrlYouTube(texto) {
+  const match = texto.match(
+    /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?[^\s]+|shorts\/[^\s]+|live\/[^\s]+|embed\/[^\s]+)|youtu\.be\/[^\s]+)/i
+  );
+  return match ? limpiarUrl(match[0]) : null;
+}
+
 function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
   visitados.add(obj);
@@ -310,6 +317,18 @@ app.post('/telegram', async (req, res) => {
         'Facebook',
         () => resolverConRapidApi(urlFacebook, 'Facebook'),
         'Ey vos, voy a revisar ese enlace de Facebook con RapidAPI...'
+      );
+      return;
+    }
+
+    const urlYouTube = extraerUrlYouTube(texto);
+    if (urlYouTube) {
+      await procesarSolicitudVideo(
+        chatId,
+        texto,
+        'YouTube',
+        () => resolverConRapidApi(urlYouTube, 'YouTube'),
+        'Ey vos, déjame afinar el oído en YouTube con RapidAPI a ver si traigo ese video...'
       );
       return;
     }
