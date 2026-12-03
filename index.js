@@ -77,6 +77,43 @@ async function enviarMensajeTelegram(chatId, texto) {
   }
 }
 
+function extraerUrlTikTok(texto) {
+  const match = texto.match(/https?:\/\/(?:www\.|vm\.|vt\.)?tiktok\.com\/[^\s]+/i);
+  return match ? match[0] : null;
+}
+
+async function resolverVideoTikTok(urlTikTok) {
+  const endpoint = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlTikTok)}&hd=1`;
+  const res = await fetch(endpoint);
+  if (!res.ok) {
+    throw new Error(`Fallo consultando servicio de TikTok (HTTP ${res.status})`);
+  }
+  const data = await res.json();
+  const videoUrl = data?.data?.play || data?.data?.hdplay;
+  if (!videoUrl) {
+    throw new Error(data?.msg || 'No se pudo obtener el enlace directo del video de TikTok');
+  }
+  return {
+    videoUrl,
+    titulo: data?.data?.title || 'Video de TikTok'
+  };
+}
+
+async function enviarVideoTelegram(chatId, videoUrl, caption) {
+  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVideo`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: chatId,
+      video: videoUrl,
+      caption: caption.slice(0, 1000)
+    })
+  });
+  const data = await res.json();
+  return data;
+}
+
 app.get('/', (req, res) => {
   res.send('Orejas activo.');
 });
@@ -90,6 +127,37 @@ app.post('/telegram', async (req, res) => {
 
   try {
     if (!chatId || !texto) return;
+
+    const urlTikTok = extraerUrlTikTok(texto);
+    if (urlTikTok) {
+      await enviarMensajeTelegram(chatId, 'Ey vos, agárrame ese trompo en la uña, voy a cazar ese TikTok...');
+      try {
+        const { videoUrl, titulo } = await resolverVideoTikTok(urlTikTok);
+        const envio = await enviarVideoTelegram(
+          chatId,
+          videoUrl,
+          `Aquí tienes, mijo: ${titulo}`
+        );
+
+        if (envio.ok) {
+          guardarTurno(chatId, 'usuario', texto);
+          guardarTurno(chatId, 'orejas', `Te mandé el video de TikTok: ${titulo}`);
+          return;
+        }
+
+        console.error('Telegram rechazó sendVideo directo:', envio);
+        const fallbackMsg = `Ey vos, conseguí el video pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${videoUrl}`;
+        await enviarMensajeTelegram(chatId, fallbackMsg);
+        guardarTurno(chatId, 'usuario', texto);
+        guardarTurno(chatId, 'orejas', fallbackMsg);
+        return;
+      } catch (videoErr) {
+        console.error('Error descargando/resolviendo TikTok:', videoErr);
+        const avisoVideo = `Ey vos, intenté bajar ese TikTok pero me salió este perol: ${videoErr?.message || videoErr}`;
+        await enviarMensajeTelegram(chatId, avisoVideo);
+        return;
+      }
+    }
 
     const historialTexto = formatearHistorial(chatId);
 
@@ -128,5 +196,5 @@ app.post('/telegram', async (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log('Servidor Orejas 🐰escuchando en el puerto ' + PORT);
+  console.log('Servidor Orejas escuchando en el puerto ' + PORT);
 });
