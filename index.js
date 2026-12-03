@@ -106,14 +106,17 @@ async function enviarMensajeTelegram(chatId, texto) {
 
 async function enviarFotoTelegram(chatId, fileId, caption = '') {
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendPhoto`;
+  const payload = {
+    chat_id: chatId,
+    photo: fileId
+  };
+  if (caption) {
+    payload.caption = caption.slice(0, 1000);
+  }
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      photo: fileId,
-      caption: caption.slice(0, 1000)
-    })
+    body: JSON.stringify(payload)
   });
   return res.json();
 }
@@ -121,7 +124,7 @@ async function enviarFotoTelegram(chatId, fileId, caption = '') {
 function limpiarEtiqueta(raw) {
   return String(raw || '')
     .toLowerCase()
-    .replace(/^(?:guardar?|guarda|archiva|foto\s+de|la\s+foto\s+de|m[aá]ndame\s+(?:la\s+|una\s+)?foto\s+de|mu[eé]strame\s+(?:la\s+|una\s+)?foto\s+de|p[aá]same\s+(?:la\s+|una\s+)?foto\s+de|busca\s+(?:la\s+|una\s+)?foto\s+de|dame\s+(?:la\s+|una\s+)?foto\s+de)\s*[:\-]?\s*/i, '')
+    .replace(/^(?:guardar?|guarda|archiva|foto\s+de|la\s+foto\s+de|una\s+foto\s+de|m[aá]ndame\s+(?:la\s+|una\s+)?foto\s+de|mu[eé]strame\s+(?:la\s+|una\s+)?foto\s+de|p[aá]same\s+(?:la\s+|una\s+)?foto\s+de|busca\s+(?:la\s+|una\s+)?foto\s+de|dame\s+(?:la\s+|una\s+)?foto\s+de)\s*[:\-]?\s*/i, '')
     .trim();
 }
 
@@ -529,14 +532,31 @@ app.post('/telegram', async (req, res) => {
     if (etiquetaPedida) {
       const encontrada = await buscarFotoEnFirestore(chatId, etiquetaPedida);
       if (encontrada?.fileId) {
-        const envio = await enviarFotoTelegram(
-          chatId,
-          encontrada.fileId,
-          `Aquí tienes la foto de "${encontrada.etiquetaOriginal || etiquetaPedida}", mijo.`
-        );
+        const envio = await enviarFotoTelegram(chatId, encontrada.fileId, '');
         if (envio.ok) {
+          const historialTexto = formatearHistorial(chatId);
+          const promptFoto = [
+            'Conversacion reciente:',
+            historialTexto,
+            `Acabas de enviarle al usuario la foto guardada con la etiqueta "${encontrada.etiquetaOriginal || etiquetaPedida}".`,
+            `Mensaje del usuario: "${texto}".`,
+            'Da un comentario corto y natural con tu personalidad de Orejas (nunca digas que no puedes mandar fotos ni que esta en un archivo secreto).'
+          ].join('\n');
+
+          const respuestaFotoAI = await ai.models.generateContent({
+            model: 'gemini-3.5-flash-lite',
+            contents: promptFoto,
+            config: {
+              systemInstruction: PERSONALIDAD_OREJAS
+            }
+          });
+
+          const comentarioOrejas =
+            respuestaFotoAI.text || `Ey vos, ahí tienes la foto de ${encontrada.etiquetaOriginal || etiquetaPedida}, mijo.`;
+
           guardarTurno(chatId, 'usuario', texto);
-          guardarTurno(chatId, 'orejas', `Te envié la foto de ${encontrada.etiqueta}.`);
+          guardarTurno(chatId, 'orejas', comentarioOrejas);
+          await enviarMensajeTelegram(chatId, comentarioOrejas);
           return;
         }
       }
