@@ -33,6 +33,9 @@ if (FIREBASE_PROJECT_ID && FIREBASE_CLIENT_EMAIL && FIREBASE_PRIVATE_KEY) {
 const historialPorChat = new Map();
 const MAX_MENSAJES_HISTORIAL = 16;
 
+const gruposFotosPendientes = new Map();
+const VENTANA_GRUPO_MS = 1200;
+
 const PERSONALIDAD_OREJAS = [
   'Eres Orejas, el mejor amigo virtual, aprendiz curioso y companero de crecimiento personal del usuario.',
   'Tienes mucha personalidad, ingenio, lealtad y un toque de sarcasmo amigable. Tu nombre Orejas viene de que supuestamente tienes unas orejas enormes y por eso lo escuchas absolutamente todo.',
@@ -149,6 +152,87 @@ async function guardarFotoEnFirestore(chatId, etiquetaRaw, fileId) {
     creadaEn: admin.firestore.FieldValue.serverTimestamp()
   });
   return etiqueta;
+}
+
+async function generarReaccionGuardadoFoto(chatId, etiquetasGuardadas, cantidadFotos) {
+  const historialTexto = formatearHistorial(chatId);
+  const etiquetasTexto = etiquetasGuardadas.filter(Boolean).join(', ') || 'sin etiqueta';
+  const promptGuardado = [
+    'Conversacion reciente:',
+    historialTexto,
+    `El usuario acaba de enviarte ${cantidadFotos} foto(s) para guardar en tu memoria con etiqueta(s): "${etiquetasTexto}".`,
+    'Responde con UN SOLO mensaje breve, natural y con tu personalidad de Orejas (como que ya lo guardaste en tu mente/memoria al toque, con chispa y uno o dos emojis como 🧠, 😏, 🫰🏽, 👂🏽). No menciones nombres técnicos como Firestore ni "sin_etiqueta".'
+  ].join('\n');
+
+  try {
+    const resAI = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: promptGuardado,
+      config: {
+        systemInstruction: PERSONALIDAD_OREJAS
+      }
+    });
+    return (
+      resAI.text?.trim() ||
+      'Ya ya lo guardé en mi 🧠😏 así de rápido 🫰🏽'
+    );
+  } catch {
+    return 'Ya ya lo guardé en mi 🧠😏 así de rápido 🫰🏽';
+  }
+}
+
+function encolarGuardadoFoto(chatId, fileId, caption, mediaGroupId) {
+  const claveGrupo = mediaGroupId
+    ? `grupo:${chatId}:${mediaGroupId}`
+    : `suelta:${chatId}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`;
+
+  let entrada = gruposFotosPendientes.get(claveGrupo);
+  if (!entrada) {
+    entrada = {
+      chatId,
+      items: [],
+      timer: null
+    };
+    gruposFotosPendientes.set(claveGrupo, entrada);
+  }
+
+  entrada.items.push({ fileId, caption });
+
+  if (entrada.timer) {
+    clearTimeout(entrada.timer);
+  }
+
+  entrada.timer = setTimeout(async () => {
+    gruposFotosPendientes.delete(claveGrupo);
+    try {
+      const captionCompartido =
+        entrada.items.find((i) => i.caption)?.caption || '';
+      const etiquetas = [];
+
+      for (const item of entrada.items) {
+        const rawLabel = item.caption || captionCompartido;
+        const etq = await guardarFotoEnFirestore(entrada.chatId, rawLabel, item.fileId);
+        etiquetas.push(rawLabel || etq);
+      }
+
+      const msgOrejas = await generarReaccionGuardadoFoto(
+        entrada.chatId,
+        etiquetas,
+        entrada.items.length
+      );
+      guardarTurno(
+        entrada.chatId,
+        'usuario',
+        `[${entrada.items.length} foto(s): ${captionCompartido || 'sin etiqueta'}]`
+      );
+      guardarTurno(entrada.chatId, 'orejas', msgOrejas);
+      await enviarMensajeTelegram(entrada.chatId, msgOrejas);
+    } catch (err) {
+      console.error('Error guardando foto(s) en Firestore:', err);
+      const avisoError = formatearErrorEnJerga(err).slice(0, 3800);
+      await enviarMensajeTelegram(entrada.chatId, avisoError);
+    }
+  }, VENTANA_GRUPO_MS);
 }
 
 async function buscarFotoEnFirestore(chatId, etiquetaBuscada) {
@@ -382,7 +466,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
   } catch (err) {
     if (etiquetaRed === 'YouTube') {
       throw new Error(
-        `YouTube se puso pesado con este endpoint (${err?.message || err}). Para YouTube conviene una API dedicada o probar otro enlace.`
+        `YouTube se puso mmgvo con este endpoint (${err?.message || err}). Para YouTube conviene una API dedicada o probar otro enlace.`
       );
     }
     throw new Error(`RapidAPI (${etiquetaRed}) no devolvió archivo (${err?.message || err})`);
@@ -418,7 +502,7 @@ async function enviarArchivoAudioTelegram(chatId, audioUrl, titulo) {
   const formData = new FormData();
   formData.append('chat_id', String(chatId));
   formData.append('title', titulo.slice(0, 120));
-  formData.append('caption', `Aquí tienes tu audio, mijo: ${titulo}`.slice(0, 1000));
+  formData.append('caption', `Aquí tienes tu mardito audio, mijo: ${titulo}`.slice(0, 1000));
   formData.append(
     'audio',
     new Blob([arrayBuffer], { type: extension === 'mp3' ? 'audio/mpeg' : 'audio/mp4' }),
@@ -466,7 +550,7 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
         console.error(`Error subiendo audio directo a Telegram (${red}):`, errSubidaAudio);
       }
 
-      const fallbackAudio = `Ey vos, conseguí el audio de ${red} pero no pude adjuntarlo directo al chat. Dale aquí: ${mediaUrl}`;
+      const fallbackAudio = `chamo, conseguí el audio de ${red} pero no pude adjuntarlo directo al chat. Dale aquí: ${mediaUrl}`;
       await enviarMensajeTelegram(chatId, fallbackAudio);
       guardarTurno(chatId, 'usuario', textoOriginal);
       guardarTurno(chatId, 'orejas', fallbackAudio);
@@ -477,8 +561,8 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
       chatId,
       mediaUrl,
       modoMp3
-        ? `Ey vos, no salió audio directo pero te traigo el video: ${titulo}`
-        : `Aquí tienes, mijo: ${titulo}`
+        ? `Ey mira,  no salio el audio directo pero te traigo el video: ${titulo}`
+        : `Aquí tenei, mijo: ${titulo}`
     );
 
     if (envioVideo.ok) {
@@ -488,13 +572,13 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
     }
 
     console.error(`Telegram rechazó sendVideo directo (${red}):`, envioVideo);
-    const fallbackMsg = `Ey vos, conseguí el archivo de ${red} pero Telegram se puso mañoso para subirlo directo. Dale aquí: ${mediaUrl}`;
+    const fallbackMsg = `Ey vos, conseguí el archivo de ${red} pero Telegram se puso plástico para subirlo directo. Dale aquí: ${mediaUrl}`;
     await enviarMensajeTelegram(chatId, fallbackMsg);
     guardarTurno(chatId, 'usuario', textoOriginal);
     guardarTurno(chatId, 'orejas', fallbackMsg);
   } catch (mediaErr) {
     console.error(`Error descargando/resolviendo ${red}:`, mediaErr);
-    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió este perol: ${mediaErr?.message || mediaErr}`;
+    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió esta verga mij@: ${mediaErr?.message || mediaErr}`;
     await enviarMensajeTelegram(chatId, avisoMedia);
   }
 }
@@ -512,17 +596,14 @@ app.post('/telegram', async (req, res) => {
   const texto = mensaje?.text?.trim();
   const caption = mensaje?.caption?.trim() || '';
   const fotos = Array.isArray(mensaje?.photo) ? mensaje.photo : [];
+  const mediaGroupId = mensaje?.media_group_id || null;
 
   try {
     if (!chatId) return;
 
     if (fotos.length > 0) {
       const mejorFoto = fotos[fotos.length - 1];
-      const etiquetaGuardada = await guardarFotoEnFirestore(chatId, caption, mejorFoto.file_id);
-      const msgGuardado = `Ey vos, ya guardé esa foto en Firestore bajo "${etiquetaGuardada}". Cuando la necesites, pídela y te la mando.`;
-      guardarTurno(chatId, 'usuario', `[Foto: ${caption || 'sin etiqueta'}]`);
-      guardarTurno(chatId, 'orejas', msgGuardado);
-      await enviarMensajeTelegram(chatId, msgGuardado);
+      encolarGuardadoFoto(chatId, mejorFoto.file_id, caption, mediaGroupId);
       return;
     }
 
@@ -552,7 +633,7 @@ app.post('/telegram', async (req, res) => {
           });
 
           const comentarioOrejas =
-            respuestaFotoAI.text || `Ey vos, ahí tienes la foto de ${encontrada.etiquetaOriginal || etiquetaPedida}, mijo.`;
+            respuestaFotoAI.text || `Ey vos, ahí tenei la foto de ${encontrada.etiquetaOriginal || etiquetaPedida}, mijo.`;
 
           guardarTurno(chatId, 'usuario', texto);
           guardarTurno(chatId, 'orejas', comentarioOrejas);
@@ -560,7 +641,7 @@ app.post('/telegram', async (req, res) => {
           return;
         }
       }
-      const noHallada = `Ey vos, revisé en Firestore y no encontré ninguna foto guardada como "${etiquetaPedida}".`;
+      const noHallada = `Ey vos, revisé en esa mardicion y no encontré ninguna foto guardada como "${etiquetaPedida}".`;
       guardarTurno(chatId, 'usuario', texto);
       guardarTurno(chatId, 'orejas', noHallada);
       await enviarMensajeTelegram(chatId, noHallada);
@@ -579,18 +660,18 @@ app.post('/telegram', async (req, res) => {
           'TikTok',
           false,
           () => resolverVideoTikTok(urlDetectada),
-          'Ey vos, agárrame ese trompo en la uña, voy a cazar ese TikTok...'
+          'Calmate mijito,que voy a cazar ese TikTok...'
         );
         return;
       }
 
       const mensajeEspera = modoMp3
-        ? `Ey vos, déjame afinar el oído en ${red} a ver si sacamos ese audio...`
+        ? `Cham@ calmate , déjame afinar el oído en ${red} a ver si sacamos ese mardit0 audio...`
         : red === 'Instagram'
-          ? 'Ey vos, déjame pegar el oído en Instagram con RapidAPI a ver si suelto ese reel o video...'
+          ? 'Ey vos, déjame pegar el oído en Instagram a ver si suelto ese reel o video...'
           : red === 'Facebook'
-            ? 'Ey vos, voy a revisar ese enlace de Facebook con RapidAPI...'
-            : 'Ey vos, déjame afinar el oído en YouTube con RapidAPI a ver si traigo ese video...';
+            ? 'Ey vos, voy a revisar ese enlace de Facebook...'
+            : 'Ey vos, déjame afinar el oído con er mardit0 de  YouTube a ver si traigo ese video...';
 
       await procesarSolicitudMedia(
         chatId,
@@ -619,7 +700,7 @@ app.post('/telegram', async (req, res) => {
       }
     });
 
-    const textoRespuesta = respuestaAI.text || 'Te escuche, mijo, pero se me fue la onda.';
+    const textoRespuesta = respuestaAI.text || 'Te escuche, mijo, pero se me fue la jugada.';
 
     guardarTurno(chatId, 'usuario', texto);
     guardarTurno(chatId, 'orejas', textoRespuesta);
@@ -640,5 +721,5 @@ app.post('/telegram', async (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log('Servidor Orejas escuchando en el puerto ' + PORT);
+  console.log('Servidor Orejas 🐰 escuchando en el puerto ' + PORT);
 });
