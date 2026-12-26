@@ -88,12 +88,35 @@ function formatearErrorEnJerga(err) {
   return `Ey vos, mardito fallo, me pegó un perol técnico y no me voy a quedar callado. Malayo error en el log${codigo ? ` [${codigo}]` : ''}: ${detalleCrudo}`;
 }
 
+async function generarTextoGemini(contents, timeoutMs = 25000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resAI = await ai.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents,
+      config: {
+        systemInstruction: PERSONALIDAD_OREJAS,
+        abortSignal: controller.signal
+      }
+    });
+    return resAI.text?.trim() || '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function enviarMensajeTelegram(chatId, texto) {
+  if (!TELEGRAM_TOKEN) {
+    console.error('Falta TELEGRAM_TOKEN en Environment');
+    return;
+  }
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text: texto })
+    body: JSON.stringify({ chat_id: chatId, text: texto }),
+    signal: AbortSignal.timeout(15000)
   });
   const data = await res.json();
   if (!data.ok) {
@@ -113,7 +136,8 @@ async function enviarFotoTelegram(chatId, fileId, caption = '') {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000)
   });
   return res.json();
 }
@@ -159,18 +183,10 @@ async function generarReaccionGuardadoFoto(chatId, etiquetasGuardadas, cantidadF
   ].join('\n');
 
   try {
-    const resAI = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: promptGuardado,
-      config: {
-        systemInstruction: PERSONALIDAD_OREJAS
-      }
-    });
-    return (
-      resAI.text?.trim() ||
-      'Ya ya lo guardé en mi 🧠😏 así de rápido 🫰🏽'
-    );
-  } catch {
+    const texto = await generarTextoGemini(promptGuardado, 15000);
+    return texto || 'Ya ya lo guardé en mi 🧠😏 así de rápido 🫰🏽';
+  } catch (err) {
+    console.error('Error en generarReaccionGuardadoFoto:', err);
     return 'Ya ya lo guardé en mi 🧠😏 así de rápido 🫰🏽';
   }
 }
@@ -577,15 +593,16 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
   }
 }
 
-app.get('/', (req, res) => {
-  res.send('Orejas activo.');
+app.get('/', (_req, res) => {
+  res.status(200).send('Orejas activo.');
 });
 
-app.post('/telegram', async (req, res) => {
-  console.log('Webhook /telegram recibido:', JSON.stringify(req.body));
-  res.sendStatus(200);
+app.get('/health', (_req, res) => {
+  res.status(200).json({ ok: true, service: 'orejas' });
+});
 
-  const mensaje = req.body?.message;
+async function procesarActualizacionTelegram(body) {
+  const mensaje = body?.message;
   const chatId = mensaje?.chat?.id;
   const texto = mensaje?.text?.trim();
   const caption = mensaje?.caption?.trim() || '';
@@ -618,16 +635,13 @@ app.post('/telegram', async (req, res) => {
             'Da un comentario corto y natural con tu personalidad de Orejas (nunca digas que no puedes mandar fotos ni que esta en un archivo secreto).'
           ].join('\n');
 
-          const respuestaFotoAI = await ai.models.generateContent({
-            model: 'gemini-3.5-flash-lite',
-            contents: promptFoto,
-            config: {
-              systemInstruction: PERSONALIDAD_OREJAS
-            }
-          });
-
-          const comentarioOrejas =
-            respuestaFotoAI.text || `Ey vos, ahí tenei la foto de ${encontrada.etiquetaOriginal || etiquetaPedida}, mijo.`;
+          let comentarioOrejas = `Ey vos, ahí tenei la foto de ${encontrada.etiquetaOriginal || etiquetaPedida}, mijo.`;
+          try {
+            const textoIA = await generarTextoGemini(promptFoto, 15000);
+            if (textoIA) comentarioOrejas = textoIA;
+          } catch (errIA) {
+            console.error('Error IA al comentar foto:', errIA);
+          }
 
           guardarTurno(chatId, 'usuario', texto);
           guardarTurno(chatId, 'orejas', comentarioOrejas);
@@ -679,27 +693,21 @@ app.post('/telegram', async (req, res) => {
     }
 
     const historialTexto = formatearHistorial(chatId);
-
     const promptConContexto = [
       'Conversacion reciente:',
       historialTexto,
       `Nuevo mensaje del usuario: ${texto}`
     ].join('\n');
 
-    const respuestaAI = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
-      contents: promptConContexto,
-      config: {
-        systemInstruction: PERSONALIDAD_OREJAS
-      }
-    });
-
-    const textoRespuesta = respuestaAI.text || 'Te escuche, mijo, pero se me fue la jugada.';
+    const textoRespuesta =
+      (await generarTextoGemini(promptConContexto, 25000)) ||
+      'Te escuche, mijo, pero se me fue la jugada.';
 
     guardarTurno(chatId, 'usuario', texto);
     guardarTurno(chatId, 'orejas', textoRespuesta);
 
     await enviarMensajeTelegram(chatId, textoRespuesta);
+    console.log(`Respuesta enviada a chat ${chatId}`);
   } catch (err) {
     console.error('Error procesando mensaje de Telegram:', err);
     if (chatId) {
@@ -711,9 +719,26 @@ app.post('/telegram', async (req, res) => {
       }
     }
   }
+}
+
+app.post('/telegram', (req, res) => {
+  console.log('Webhook /telegram recibido:', JSON.stringify(req.body));
+  res.sendStatus(200);
+
+  void procesarActualizacionTelegram(req.body).catch((err) => {
+    console.error('Fallo inesperado en procesarActualizacionTelegram:', err);
+  });
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('unhandledRejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('uncaughtException:', err);
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log('Servidor Orejas 🐰 escuchando en el puerto ' + PORT);
 });
