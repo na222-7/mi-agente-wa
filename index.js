@@ -1,4 +1,4 @@
-Import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import admin from 'firebase-admin';
 
