@@ -548,7 +548,7 @@ async function enviarVideoTelegram(chatId, videoUrl, caption) {
   return res.json();
 }
 
-async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resolverFn, mensajeEspera) {
+async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resolverFn, mensajeEspera, urlOriginal = '') {
   await enviarMensajeTelegram(chatId, mensajeEspera);
   try {
     const { mediaUrl, tipo, titulo } = await resolverFn();
@@ -594,7 +594,8 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
     guardarTurno(chatId, 'orejas', fallbackMsg);
   } catch (mediaErr) {
     console.error(`Error descargando/resolviendo ${red}:`, mediaErr);
-    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió esta verga mij@: ${mediaErr?.message || mediaErr}`;
+    const enlaceExtra = urlOriginal ? `\nEnlace original: ${urlOriginal}` : '';
+    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió esta verga mij@: ${mediaErr?.message || mediaErr}${enlaceExtra}`;
     await enviarMensajeTelegram(chatId, avisoMedia);
   }
 }
@@ -681,7 +682,8 @@ async function procesarActualizacionTelegram(body) {
               return await resolverConRapidApi(urlDetectada, 'TikTok', false);
             }
           },
-          'Calmate mijito, que voy a cazar ese TikTok...'
+          'Calmate mijito, que voy a cazar ese TikTok...',
+          urlDetectada
         );
         return;
       }
@@ -700,7 +702,8 @@ async function procesarActualizacionTelegram(body) {
         red,
         modoMp3,
         () => resolverConRapidApi(urlDetectada, red, modoMp3),
-        mensajeEspera
+        mensajeEspera,
+        urlDetectada
       );
       return;
     }
