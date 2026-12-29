@@ -372,7 +372,13 @@ async function fetchConTimeout(url, options = {}, ms = 15000) {
 
 async function resolverVideoTikTok(urlTikTok) {
   const endpoint = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlTikTok)}&hd=1`;
-  const res = await fetchConTimeout(endpoint);
+  const res = await fetchConTimeout(endpoint, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0',
+      'Referer': 'https://www.tiktok.com/',
+      'Accept': 'application/json'
+    }
+  });
   if (!res.ok) {
     throw new Error(`Fallo consultando servicio de TikTok (HTTP ${res.status})`);
   }
@@ -667,8 +673,15 @@ async function procesarActualizacionTelegram(body) {
           texto,
           'TikTok',
           false,
-          () => resolverVideoTikTok(urlDetectada),
-          'Calmate mijito,que voy a cazar ese TikTok...'
+          async () => {
+            try {
+              return await resolverVideoTikTok(urlDetectada);
+            } catch (errTikwm) {
+              console.warn('tikwm falló, probando RapidAPI:', errTikwm?.message || errTikwm);
+              return await resolverConRapidApi(urlDetectada, 'TikTok', false);
+            }
+          },
+          'Calmate mijito, que voy a cazar ese TikTok...'
         );
         return;
       }
