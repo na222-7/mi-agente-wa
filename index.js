@@ -93,7 +93,7 @@ async function generarTextoGemini(contents, timeoutMs = 25000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resAI = await ai.models.generateContent({
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-2.5-flash-lite',
       contents,
       config: {
         systemInstruction: PERSONALIDAD_OREJAS,
@@ -302,6 +302,10 @@ function normalizarUrlMedia(raw) {
   return raw.replace(/\\u0026/g, '&').replace(/\\\//g, '/');
 }
 
+function esUrlPaginaSocial(url) {
+  return /^https?:\/\/(?:www\.|vm\.|vt\.|m\.)?(?:tiktok\.com\/@|instagram\.com\/(?:p|reel|tv)\/|facebook\.com\/|youtu\.be\/|youtube\.com\/watch)/i.test(url);
+}
+
 function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
   if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
   visitados.add(obj);
@@ -312,6 +316,7 @@ function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
     if (
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
+      !esUrlPaginaSocial(val) &&
       (val.includes('.mp3') ||
         val.includes('.m4a') ||
         val.includes('audio') ||
@@ -327,6 +332,7 @@ function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
     if (
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
+      !esUrlPaginaSocial(val) &&
       (val.includes('.mp3') || val.includes('.m4a') || val.includes('audio'))
     ) {
       return normalizarUrlMedia(val);
@@ -343,16 +349,31 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
   visitados.add(obj);
 
-  const clavesPrioritarias = ['hd', 'sd', 'video_url', 'download_url', 'url', 'play', 'hdplay'];
+  const clavesPrioritarias = ['hdplay', 'play', 'video_url', 'download_url', 'hd', 'sd', 'url'];
   for (const clave of clavesPrioritarias) {
     const val = obj[clave];
-    if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
+    if (
+      typeof val === 'string' &&
+      /^https?:\/\//i.test(val) &&
+      !esUrlPaginaSocial(val) &&
+      (val.includes('.mp4') ||
+        val.includes('mime_type=video') ||
+        val.includes('cdn') ||
+        clave === 'hdplay' ||
+        clave === 'play' ||
+        clave === 'video_url')
+    ) {
       return normalizarUrlMedia(val);
     }
   }
 
   for (const val of Object.values(obj)) {
-    if (typeof val === 'string' && /^https?:\/\//i.test(val) && (val.includes('.mp4') || val.includes('video'))) {
+    if (
+      typeof val === 'string' &&
+      /^https?:\/\//i.test(val) &&
+      !esUrlPaginaSocial(val) &&
+      (val.includes('.mp4') || val.includes('mime_type=video'))
+    ) {
       return normalizarUrlMedia(val);
     }
     if (val && typeof val === 'object') {
@@ -400,11 +421,6 @@ async function resolverVideoTikTok(urlTikTok) {
     return await resolverConRapidApi(urlTikTok, 'TikTok', false);
   }
 }
-
-
-
-
-
 
 async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
   if (!RAPIDAPI_KEY || !RAPIDAPI_HOST) {
@@ -544,7 +560,9 @@ async function enviarArchivoAudioTelegram(chatId, audioUrl, titulo) {
 
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
   const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVideo`;
-  const res = await fetchConTimeout(
+
+  // 1. Intento rápido por URL directa
+  const resUrl = await fetchConTimeout(
     url,
     {
       method: 'POST',
@@ -555,9 +573,40 @@ async function enviarVideoTelegram(chatId, videoUrl, caption) {
         caption: caption.slice(0, 1000)
       })
     },
-    20000
+    15000
   );
-  return res.json();
+  const dataUrl = await resUrl.json();
+  if (dataUrl.ok) return dataUrl;
+
+  // 2. Si Telegram bloquea la URL, descargar el .mp4 en Render y subirlo como archivo
+  const descarga = await fetchConTimeout(
+    videoUrl,
+    {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+      }
+    },
+    30000
+  );
+
+  if (!descarga.ok) {
+    return { ok: false, description: `Error descargando mp4 (${descarga.status})` };
+  }
+
+  const arrayBuffer = await descarga.arrayBuffer();
+  const maxBytes = 45 * 1024 * 1024;
+  if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > maxBytes) {
+    return { ok: false, description: 'Video vacío o pesa más de 45 MB' };
+  }
+
+  const formData = new FormData();
+  formData.append('chat_id', String(chatId));
+  formData.append('caption', caption.slice(0, 1000));
+  formData.append('supports_streaming', 'true');
+  formData.append('video', new Blob([arrayBuffer], { type: 'video/mp4' }), 'video.mp4');
+
+  const resArchivo = await fetchConTimeout(url, { method: 'POST', body: formData }, 30000);
+  return resArchivo.json();
 }
 
 async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resolverFn, mensajeEspera) {
