@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+Import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import admin from 'firebase-admin';
 
@@ -372,13 +372,7 @@ async function fetchConTimeout(url, options = {}, ms = 15000) {
 
 async function resolverVideoTikTok(urlTikTok) {
   const endpoint = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlTikTok)}&hd=1`;
-  const res = await fetchConTimeout(endpoint, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0',
-      'Referer': 'https://www.tiktok.com/',
-      'Accept': 'application/json'
-    }
-  });
+  const res = await fetchConTimeout(endpoint);
   if (!res.ok) {
     throw new Error(`Fallo consultando servicio de TikTok (HTTP ${res.status})`);
   }
@@ -548,7 +542,7 @@ async function enviarVideoTelegram(chatId, videoUrl, caption) {
   return res.json();
 }
 
-async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resolverFn, mensajeEspera, urlOriginal = '') {
+async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resolverFn, mensajeEspera) {
   await enviarMensajeTelegram(chatId, mensajeEspera);
   try {
     const { mediaUrl, tipo, titulo } = await resolverFn();
@@ -594,8 +588,7 @@ async function procesarSolicitudMedia(chatId, textoOriginal, red, modoMp3, resol
     guardarTurno(chatId, 'orejas', fallbackMsg);
   } catch (mediaErr) {
     console.error(`Error descargando/resolviendo ${red}:`, mediaErr);
-    const enlaceExtra = urlOriginal ? `\nEnlace original: ${urlOriginal}` : '';
-    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió esta verga mij@: ${mediaErr?.message || mediaErr}${enlaceExtra}`;
+    const avisoMedia = `Ey vos, intenté bajar eso de ${red} pero me salió esta verga mij@: ${mediaErr?.message || mediaErr}`;
     await enviarMensajeTelegram(chatId, avisoMedia);
   }
 }
@@ -674,16 +667,8 @@ async function procesarActualizacionTelegram(body) {
           texto,
           'TikTok',
           false,
-          async () => {
-            try {
-              return await resolverVideoTikTok(urlDetectada);
-            } catch (errTikwm) {
-              console.warn('tikwm falló, probando RapidAPI:', errTikwm?.message || errTikwm);
-              return await resolverConRapidApi(urlDetectada, 'TikTok', false);
-            }
-          },
-          'Calmate mijito, que voy a cazar ese TikTok...',
-          urlDetectada
+          () => resolverVideoTikTok(urlDetectada),
+          'Calmate mijito,que voy a cazar ese TikTok...'
         );
         return;
       }
@@ -702,8 +687,7 @@ async function procesarActualizacionTelegram(body) {
         red,
         modoMp3,
         () => resolverConRapidApi(urlDetectada, red, modoMp3),
-        mensajeEspera,
-        urlDetectada
+        mensajeEspera
       );
       return;
     }
