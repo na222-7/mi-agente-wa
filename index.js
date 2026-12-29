@@ -371,22 +371,40 @@ async function fetchConTimeout(url, options = {}, ms = 15000) {
 }
 
 async function resolverVideoTikTok(urlTikTok) {
-  const endpoint = `https://www.tikwm.com/api/?url=${encodeURIComponent(urlTikTok)}&hd=1`;
-  const res = await fetchConTimeout(endpoint);
-  if (!res.ok) {
-    throw new Error(`Fallo consultando servicio de TikTok (HTTP ${res.status})`);
+  try {
+    const endpoint = `https://tikwm.com{encodeURIComponent(urlTikTok)}&hd=1`;
+    const res = await fetchConTimeout(endpoint, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept': 'application/json'
+      }
+    });
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const videoUrl = data?.data?.play || data?.data?.hdplay;
+    if (!videoUrl) {
+      throw new Error(data?.msg || 'Sin enlace directo en TikWM');
+    }
+
+    return {
+      mediaUrl: videoUrl,
+      tipo: 'video',
+      titulo: data?.data?.title || 'Video de TikTok'
+    };
+  } catch (errTikwm) {
+    console.warn('TikWM falló, intentando respaldo con RapidAPI:', errTikwm.message);
+    return await resolverConRapidApi(urlTikTok, 'TikTok', false);
   }
-  const data = await res.json();
-  const videoUrl = data?.data?.play || data?.data?.hdplay;
-  if (!videoUrl) {
-    throw new Error(data?.msg || 'No se pudo obtener el enlace directo del video de TikTok');
-  }
-  return {
-    mediaUrl: videoUrl,
-    tipo: 'video',
-    titulo: data?.data?.title || 'Video de TikTok'
-  };
 }
+
+
+
+
+
 
 async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
   if (!RAPIDAPI_KEY || !RAPIDAPI_HOST) {
