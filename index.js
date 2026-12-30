@@ -111,7 +111,7 @@ async function enviarMensajeTelegram(chatId, texto) {
     console.error('Falta TELEGRAM_TOKEN en Environment');
     return;
   }
-  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`;
+  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendMessage`;
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -125,7 +125,7 @@ async function enviarMensajeTelegram(chatId, texto) {
 }
 
 async function enviarFotoTelegram(chatId, fileId, caption = '') {
-  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendPhoto`;
+  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendPhoto`;
   const payload = {
     chat_id: chatId,
     photo: fileId
@@ -306,6 +306,10 @@ function esUrlPaginaSocial(url) {
   return /^https?:\/\/(?:www\.|vm\.|vt\.|m\.)?(?:tiktok\.com\/@|instagram\.com\/(?:p|reel|tv)\/|facebook\.com\/|youtu\.be\/|youtube\.com\/watch)/i.test(url);
 }
 
+function esUrlImagen(url) {
+  return /\.(?:jpg|jpeg|png|webp|gif)(?:\?|$)/i.test(url);
+}
+
 function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
   if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
   visitados.add(obj);
@@ -317,6 +321,7 @@ function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
       !esUrlPaginaSocial(val) &&
+      !esUrlImagen(val) &&
       (val.includes('.mp3') ||
         val.includes('.m4a') ||
         val.includes('audio') ||
@@ -333,6 +338,7 @@ function buscarUrlAudioEnObjeto(obj, visitados = new Set()) {
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
       !esUrlPaginaSocial(val) &&
+      !esUrlImagen(val) &&
       (val.includes('.mp3') || val.includes('.m4a') || val.includes('audio'))
     ) {
       return normalizarUrlMedia(val);
@@ -349,17 +355,20 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
   visitados.add(obj);
 
+  const clavesIgnoradas = new Set(['thumbnail', 'cover', 'image', 'picture', 'avatar', 'icon', 'thumb']);
   const clavesPrioritarias = ['hd_src', 'sd_src', 'hdplay', 'play', 'video_url', 'download_url', 'hd', 'sd', 'url'];
+
   for (const clave of clavesPrioritarias) {
+    if (clavesIgnoradas.has(clave)) continue;
     const val = obj[clave];
     if (
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
       !esUrlPaginaSocial(val) &&
+      !esUrlImagen(val) &&
       (val.includes('.mp4') ||
-        val.includes('fbcdn.net') ||
-        val.includes('cdninstagram.com') ||
         val.includes('mime_type=video') ||
+        (val.includes('fbcdn.net') && val.includes('/v/')) ||
         clave === 'hd_src' ||
         clave === 'sd_src' ||
         clave === 'hdplay' ||
@@ -370,12 +379,14 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
     }
   }
 
-  for (const val of Object.values(obj)) {
+  for (const [clave, val] of Object.entries(obj)) {
+    if (clavesIgnoradas.has(clave)) continue;
     if (
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
       !esUrlPaginaSocial(val) &&
-      (val.includes('.mp4') || val.includes('fbcdn.net') || val.includes('mime_type=video'))
+      !esUrlImagen(val) &&
+      (val.includes('.mp4') || val.includes('mime_type=video') || (val.includes('fbcdn.net') && val.includes('/v/')))
     ) {
       return normalizarUrlMedia(val);
     }
@@ -528,8 +539,8 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
       };
     }
 
-    const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+(?:\.mp4|fbcdn\.net)[^"'\\\s<>]*/i);
-    if (matchMp4?.[0]) {
+    const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
+    if (matchMp4?.[0] && !esUrlImagen(matchMp4[0])) {
       return {
         mediaUrl: normalizarUrlMedia(matchMp4[0]),
         tipo: 'video',
@@ -585,13 +596,13 @@ async function enviarArchivoAudioTelegram(chatId, audioUrl, titulo) {
     nombreLimpio
   );
 
-  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendAudio`;
+  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendAudio`;
   const res = await fetchConTimeout(url, { method: 'POST', body: formData }, 25000);
   return res.json();
 }
 
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
-  const url = `https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendVideo`;
+  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendVideo`;
 
   // 1. Intento rápido por URL directa
   const resUrl = await fetchConTimeout(
