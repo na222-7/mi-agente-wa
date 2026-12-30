@@ -349,7 +349,7 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
   if (!obj || typeof obj !== 'object' || visitados.has(obj)) return null;
   visitados.add(obj);
 
-  const clavesPrioritarias = ['hdplay', 'play', 'video_url', 'download_url', 'hd', 'sd', 'url'];
+  const clavesPrioritarias = ['hd_src', 'sd_src', 'hdplay', 'play', 'video_url', 'download_url', 'hd', 'sd', 'url'];
   for (const clave of clavesPrioritarias) {
     const val = obj[clave];
     if (
@@ -357,8 +357,11 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
       /^https?:\/\//i.test(val) &&
       !esUrlPaginaSocial(val) &&
       (val.includes('.mp4') ||
+        val.includes('fbcdn.net') ||
+        val.includes('cdninstagram.com') ||
         val.includes('mime_type=video') ||
-        val.includes('cdn') ||
+        clave === 'hd_src' ||
+        clave === 'sd_src' ||
         clave === 'hdplay' ||
         clave === 'play' ||
         clave === 'video_url')
@@ -372,7 +375,7 @@ function buscarUrlVideoEnObjeto(obj, visitados = new Set()) {
       typeof val === 'string' &&
       /^https?:\/\//i.test(val) &&
       !esUrlPaginaSocial(val) &&
-      (val.includes('.mp4') || val.includes('mime_type=video'))
+      (val.includes('.mp4') || val.includes('fbcdn.net') || val.includes('mime_type=video'))
     ) {
       return normalizarUrlMedia(val);
     }
@@ -389,6 +392,32 @@ async function fetchConTimeout(url, options = {}, ms = 15000) {
     ...options,
     signal: AbortSignal.timeout(ms)
   });
+}
+
+async function expandirUrlSocial(urlMedia) {
+  if (!/facebook\.com\/share\//i.test(urlMedia) && !/fb\.watch/i.test(urlMedia)) {
+    return urlMedia;
+  }
+  try {
+    const res = await fetchConTimeout(
+      urlMedia,
+      {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+        }
+      },
+      8000
+    );
+    const destino = res.headers.get('location');
+    if (destino) {
+      return destino.startsWith('http') ? destino : new URL(destino, urlMedia).toString();
+    }
+    return urlMedia;
+  } catch {
+    return urlMedia;
+  }
 }
 
 async function resolverVideoTikTok(urlTikTok) {
@@ -427,8 +456,9 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
     throw new Error('Falta configurar RAPIDAPI_KEY o RAPIDAPI_HOST en Render');
   }
 
+  const urlFinal = etiquetaRed === 'Facebook' ? await expandirUrlSocial(urlMedia) : urlMedia;
   const endpoint = `https://${RAPIDAPI_HOST}/v1/social/autolink`;
-  const timeoutMs = etiquetaRed === 'YouTube' ? 12000 : 30000;
+  const timeoutMs = etiquetaRed === 'YouTube' ? 15000 : 40000;
 
   try {
     const res = await fetchConTimeout(
@@ -440,7 +470,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
           'x-rapidapi-key': RAPIDAPI_KEY,
           'x-rapidapi-host': RAPIDAPI_HOST
         },
-        body: JSON.stringify({ url: urlMedia })
+        body: JSON.stringify({ url: urlFinal })
       },
       timeoutMs
     );
@@ -485,6 +515,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
         };
       }
 
+      console.log(`Respuesta RapidAPI sin audio (${etiquetaRed}):`, rawText.slice(0, 600));
       throw new Error('/v1/social/autolink -> no devolvió enlace de audio');
     }
 
@@ -497,7 +528,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
       };
     }
 
-    const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+\.mp4[^"'\\\s<>]*/i);
+    const matchMp4 = rawText.match(/https?:\/\/[^"'\\\s<>]+(?:\.mp4|fbcdn\.net)[^"'\\\s<>]*/i);
     if (matchMp4?.[0]) {
       return {
         mediaUrl: normalizarUrlMedia(matchMp4[0]),
@@ -506,6 +537,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
       };
     }
 
+    console.log(`Respuesta RapidAPI sin video (${etiquetaRed}):`, rawText.slice(0, 600));
     throw new Error('/v1/social/autolink -> sin enlace de video en respuesta');
   } catch (err) {
     if (etiquetaRed === 'YouTube') {
