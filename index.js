@@ -10,6 +10,9 @@ const TELEGRAM_TOKEN = process.env.TELEGRAM_TOKEN;
 const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_HOST;
 
+const TELEGRAM_API_BASE = 'https://' + 'api.telegram.org/bot' + TELEGRAM_TOKEN;
+const TIKWM_API_BASE = 'https://' + 'tikwm.com';
+
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID;
 const FIREBASE_CLIENT_EMAIL = process.env.FIREBASE_CLIENT_EMAIL;
 const FIREBASE_PRIVATE_KEY = process.env.FIREBASE_PRIVATE_KEY
@@ -111,7 +114,7 @@ async function enviarMensajeTelegram(chatId, texto) {
     console.error('Falta TELEGRAM_TOKEN en Environment');
     return;
   }
-  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendMessage`;
+  const url = TELEGRAM_API_BASE + '/sendMessage';
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -125,7 +128,7 @@ async function enviarMensajeTelegram(chatId, texto) {
 }
 
 async function enviarFotoTelegram(chatId, fileId, caption = '') {
-  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendPhoto`;
+  const url = TELEGRAM_API_BASE + '/sendPhoto';
   const payload = {
     chat_id: chatId,
     photo: fileId
@@ -433,7 +436,7 @@ async function expandirUrlSocial(urlMedia) {
 
 async function resolverVideoTikTok(urlTikTok) {
   try {
-    const endpoint = `https://tikwm.com{encodeURIComponent(urlTikTok)}&hd=1`;
+    const endpoint = TIKWM_API_BASE + encodeURIComponent(urlTikTok) + '&hd=1';
     const res = await fetchConTimeout(endpoint, {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -468,7 +471,7 @@ async function resolverConRapidApi(urlMedia, etiquetaRed, modoMp3 = false) {
   }
 
   const urlFinal = etiquetaRed === 'Facebook' ? await expandirUrlSocial(urlMedia) : urlMedia;
-  const endpoint = `https://${RAPIDAPI_HOST}/v1/social/autolink`;
+  const endpoint = 'https://' + RAPIDAPI_HOST + '/v1/social/autolink';
   const timeoutMs = etiquetaRed === 'YouTube' ? 15000 : 40000;
 
   try {
@@ -596,15 +599,14 @@ async function enviarArchivoAudioTelegram(chatId, audioUrl, titulo) {
     nombreLimpio
   );
 
-  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendAudio`;
+  const url = TELEGRAM_API_BASE + '/sendAudio';
   const res = await fetchConTimeout(url, { method: 'POST', body: formData }, 25000);
   return res.json();
 }
 
 async function enviarVideoTelegram(chatId, videoUrl, caption) {
-  const url = `https://telegram.org{TELEGRAM_TOKEN}/sendVideo`;
+  const url = TELEGRAM_API_BASE + '/sendVideo';
 
-  // 1. Intento rápido por URL directa
   const resUrl = await fetchConTimeout(
     url,
     {
@@ -621,7 +623,6 @@ async function enviarVideoTelegram(chatId, videoUrl, caption) {
   const dataUrl = await resUrl.json();
   if (dataUrl.ok) return dataUrl;
 
-  // 2. Si Telegram bloquea la URL, descargar el .mp4 en Render y subirlo como archivo
   const descarga = await fetchConTimeout(
     videoUrl,
     {
