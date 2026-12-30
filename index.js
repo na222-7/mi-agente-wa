@@ -1,3 +1,6 @@
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');
+
 import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import admin from 'firebase-admin';
@@ -11,7 +14,7 @@ const RAPIDAPI_KEY = process.env.RAPIDAPI_KEY;
 const RAPIDAPI_HOST = process.env.RAPIDAPI_HOST;
 
 const TELEGRAM_API_BASE = 'https://' + 'api.telegram.org/bot' + TELEGRAM_TOKEN;
-const TIKWM_API_BASE = 'https://' + 'tikwm.com';
+const TIKWM_API_BASE = 'https://' + 'tikwm.com' + '/api/?url=';
 
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID;
 const FIREBASE_CLIENT_EMAIL = process.env.FIREBASE_CLIENT_EMAIL;
@@ -96,7 +99,7 @@ async function generarTextoGemini(contents, timeoutMs = 25000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resAI = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-lite',
+      model: 'gemini-3.5-flash-lite',
       contents,
       config: {
         systemInstruction: PERSONALIDAD_OREJAS,
